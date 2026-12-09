@@ -448,6 +448,12 @@ function renderPreviewTable(bundle) {
     const { maxValue, minValue } = buildMinMaxFormulas(1, specNum, r.tolParsed, r.isDeviationRow);
     const hasNumLimits = maxValue !== null && minValue !== null && !r.isAttributeRow;
 
+    const formatNum3 = (v) => {
+      if (v === null || v === undefined || v === '') return '';
+      if (typeof v === 'number' && Number.isFinite(v)) return v.toFixed(3);
+      return String(v);
+    };
+
     const addCell = (val, cls = '') => {
       const td = document.createElement('td');
       if (cls) td.className = cls;
@@ -459,7 +465,7 @@ function renderPreviewTable(bundle) {
     addCell(r.srNo, 'num-cell');
     addCell(r.balloonNo, 'code-cell');
     addCell(r.parameter);
-    addCell(r.spec, 'num-cell');
+    addCell(formatNum3(r.spec), 'num-cell');
     addCell(r.tolDisplay, 'code-cell');
     addCell(r.instrument);
 
@@ -467,7 +473,7 @@ function renderPreviewTable(bundle) {
     let anyVal = false;
     for (let k = 0; k < report.obsColCount; k++) {
       const v = r.values[k];
-      const td = addCell(v, 'num-cell');
+      const td = addCell(formatNum3(v), 'num-cell');
       if (v !== '' && v !== null && v !== undefined) {
         anyVal = true;
         const ok = hasNumLimits
@@ -489,8 +495,8 @@ function renderPreviewTable(bundle) {
     }
     tr.appendChild(remTd);
 
-    addCell(hasNumLimits ? maxValue : 'OK', 'num-cell');
-    addCell(hasNumLimits ? minValue : 'OK', 'num-cell');
+    addCell(hasNumLimits ? formatNum3(maxValue) : 'OK', 'num-cell');
+    addCell(hasNumLimits ? formatNum3(minValue) : 'OK', 'num-cell');
 
     previewTbody.appendChild(tr);
   }

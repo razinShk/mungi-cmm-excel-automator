@@ -592,7 +592,7 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
       };
       if (c === 4 || (c >= firstObsColIdx && c <= lastObsColIdx) || c >= maxColIdx) {
         if (typeof cell.value === 'number' || (cell.value && typeof cell.value === 'object' && typeof cell.value.result === 'number')) {
-          cell.numFmt = '0.###';
+          cell.numFmt = '0.000';
         }
       }
     }
