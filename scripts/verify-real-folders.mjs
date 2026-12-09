@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { parseCmmPdf } from '../src/pdfParser.js';
 import { groupPdfsIntoBundles } from '../src/bundler.js';
-import { parseExcelTemplate } from '../src/templateParser.js';
+import { parseExcelTemplate, selectBestTemplateSheet } from '../src/templateParser.js';
 import {
   generateSingleBundleExcel,
   generateUniversalExcel,
@@ -56,19 +56,21 @@ for (const b of bundles) {
   if (b.alignedRows.length === 0) {
     throw new Error(`Bundle ${ b.partNumber } had 0 extracted rows!`);
   }
-  const tplMatch = allTemplates.find((s) => s.partKey === b.partKey);
-  if (tplMatch) b.matchedTemplate = tplMatch;
+  const candidates = allTemplates.filter((s) => s.partKey === b.partKey);
+  if (candidates.length) b.matchedTemplate = selectBestTemplateSheet(b, candidates);
 
   const singleBytes = await generateSingleBundleExcel(b);
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(singleBytes);
-  const ws = wb.worksheets[0];
-  if (ws.rowCount < 14) {
-    throw new Error(`Generated sheet for ${ b.partNumber } too short: ${ ws.rowCount } rows`);
+  const parsedOut = await parseExcelTemplate(singleBytes, `${ b.partNumber }.xlsx`);
+  const activeSheet = b.matchedTemplate
+    ? parsedOut.sheets.find((s) => s.sheetName === b.matchedTemplate.sheetName) || parsedOut.sheets[0]
+    : parsedOut.sheets[0];
+  const minExpectedRows = b.matchedTemplate ? 10 : Math.max(1, b.alignedRows.length);
+  if (!activeSheet || activeSheet.rows.length < minExpectedRows) {
+    throw new Error(`Generated sheet for ${ b.partNumber } too short: ${ activeSheet?.rows?.length || 0 } rows (expected >= ${ minExpectedRows })`);
   }
   grandCells += b.alignedRows.length * b.pieceCount;
   console.log(
-    `PASS: ${ b.partNumber.padEnd(15) } | PDFs: ${ b.pieceCount } | CMM Rows: ${ String(b.alignedRows.length).padStart(2) } | Sheet Rows: ${ String(ws.rowCount).padStart(3) } | Avg PIST: ${ b.stats.avgPistPct.toFixed(2) }% | Mode: ${ b.matchedTemplate ? 'Template' : 'From-Scratch' }`
+    `PASS: ${ b.partNumber.padEnd(15) } | PDFs: ${ b.pieceCount } | CMM Rows: ${ String(b.alignedRows.length).padStart(2) } | Sheet Rows: ${ String(activeSheet.rows.length).padStart(3) } | Size: ${ (singleBytes.length / 1024).toFixed(1).padStart(8) } KB | Mode: ${ b.matchedTemplate ? `Template(${ b.matchedTemplate.sheetName })` : 'From-Scratch' }`
   );
 }
 

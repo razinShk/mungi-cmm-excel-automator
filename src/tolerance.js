@@ -1,15 +1,15 @@
 /**
  * Deterministic tolerance parser & specification limit calculator.
  * Zero AI — handles symmetric (±0.25), bilateral (+0.200/0.000, 0.000/-0.200, +0.3/-0.1),
- * and unilateral (+0.2, 0.2, -0.2) tolerances for both Nominal-based dimensions
- * and Deviation-based points (Surface / Trim).
+ * unilateral (+0.2, 0.2, -0.2), and GD&T 0..Max zone tolerances (e.g. True Position 0.500 A B)
+ * for both Nominal-based dimensions and Deviation-based points (Surface / Trim).
  */
 
 export function cleanNumber(val) {
   if (val === null || val === undefined || val === '') return null;
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
   const s = String(val).trim().replace(/,/g, '');
-  if (!s || /^(NA|N\/A|OK|NOT\s*OK|-+)$/i.test(s)) return null;
+  if (!s || /^(NA|N\/A|OK|N\.?OK|NOT\s*OK|-+)$/i.test(s)) return null;
   const m = s.match(/^[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?$/);
   if (!m) return null;
   const num = Number(s);
@@ -17,25 +17,35 @@ export function cleanNumber(val) {
 }
 
 /**
- * Parses a tolerance string (and optional spec/nominal) into { upperDelta, lowerDelta, display, kind }.
- * Examples:
- *   "±0.250"      -> { upperDelta: +0.25, lowerDelta: -0.25, display: "±0.25" }
- *   "+0.200/0.000"-> { upperDelta: +0.2,  lowerDelta:  0,    display: "+0.2/0" }
- *   "0.000/-0.200"-> { upperDelta:  0,    lowerDelta: -0.2,  display: "0/-0.2" }
- *   "+0.2" / "0.2"-> { upperDelta: +0.2,  lowerDelta:  0,    display: "+0.2" }
- *   "-0.2"        -> { upperDelta:  0,    lowerDelta: -0.2,  display: "-0.2" }
+ * Parses a tolerance string (and optional spec/nominal) into { upperDelta, lowerDelta, display, valid, isZoneZeroToMax }.
  */
-export function parseTolerance(tolRaw, isDeviationRow = false, specRaw = null) {
+export function parseTolerance(tolRaw, isDeviationRow = false, specRaw = null, isGdntZone = false) {
   const raw = String(tolRaw ?? '').trim();
+
+  if (isGdntZone) {
+    const zone = cleanNumber(raw) ?? cleanNumber(specRaw);
+    if (zone !== null && zone > 0) {
+      return {
+        upperDelta: 0,
+        lowerDelta: -Math.abs(zone),
+        zoneMax: Math.abs(zone),
+        display: `${ trimZeros(Math.abs(zone)) }`,
+        valid: true,
+        isZoneZeroToMax: true
+      };
+    }
+  }
+
   if (!raw || /^(NA|N\/A|kg|mm|-)$/i.test(raw)) {
-    // Check if deviation row placed tolerance in Specification column (e.g. D12=0.5 or 0.6 in some sheets)
     if (isDeviationRow && specRaw !== null && specRaw !== undefined && specRaw !== '') {
       const sp = cleanNumber(specRaw);
       if (sp !== null && sp > 0) {
+        // Note: In Mungi templates, D=1.0 or D=0.8 on a TRIM/sarfe row with blank Tol is often full profile band (1.0 -> ±0.5, 0.8 -> ±0.4, 0.6 -> ±0.3)
+        const half = sp >= 0.6 ? round4(sp / 2) : sp;
         return {
-          upperDelta: sp,
-          lowerDelta: -sp,
-          display: `±${ trimZeros(sp) }`,
+          upperDelta: half,
+          lowerDelta: -half,
+          display: `±${ trimZeros(half) }`,
           valid: true
         };
       }
@@ -46,6 +56,20 @@ export function parseTolerance(tolRaw, isDeviationRow = false, specRaw = null) {
   const normalized = raw
     .replace(/\+\/-|\+-/g, '±')
     .replace(/\s+/g, '');
+
+  // 0. Explicit 0..Max range: "0..0.5"
+  const zeroZoneMatch = normalized.match(/^0(?:\.0+)?\.\.(\d*\.?\d+)$/);
+  if (zeroZoneMatch) {
+    const z = Math.abs(Number(zeroZoneMatch[1]));
+    return {
+      upperDelta: 0,
+      lowerDelta: -z,
+      zoneMax: z,
+      display: `0..${ trimZeros(z) }`,
+      valid: true,
+      isZoneZeroToMax: true
+    };
+  }
 
   // 1. Symmetric: ±0.250
   const symMatch = normalized.match(/^±(\d*\.?\d+)$/);
@@ -92,12 +116,11 @@ export function parseTolerance(tolRaw, isDeviationRow = false, specRaw = null) {
     if (normalized.startsWith('-')) {
       return {
         upperDelta: 0,
-        lowerDelta: val, // negative
+        lowerDelta: val,
         display: `${ trimZeros(val) }`,
         valid: true
       };
     }
-    // Positive unilateral e.g. "0.2" or "+0.2" -> [Nom, Nom + 0.2] (matches Excel Row 18: D18=6, E18=0.2 -> Max=D18+0.2, Min=D18)
     return {
       upperDelta: Math.abs(val),
       lowerDelta: 0,
@@ -122,10 +145,18 @@ export function buildMinMaxFormulas(rowIndex, nominalVal, tolParsed, isDeviation
     return { maxFormula: null, minFormula: null, maxValue: null, minValue: null };
   }
 
+  if (tolParsed.isZoneZeroToMax) {
+    const zMax = round4(tolParsed.zoneMax ?? (nominalVal !== null ? Number(nominalVal) : 0));
+    return {
+      maxFormula: null,
+      minFormula: null,
+      maxValue: zMax,
+      minValue: 0
+    };
+  }
+
   const { upperDelta, lowerDelta } = tolParsed;
 
-  // For Surface / Trim points (where Observation is Deviation and Nominal cell D is blank or band):
-  // Max = +upperDelta, Min = lowerDelta (e.g. +0.5 and -0.5)
   if (isDeviationRow || nominalVal === null || nominalVal === undefined || nominalVal === '') {
     return {
       maxFormula: null,
@@ -169,12 +200,14 @@ export function isObservationPass(val, minVal, maxVal) {
   if (typeof val === 'string') {
     const s = val.trim().toUpperCase();
     if (s === 'OK' || s === 'PASS') return true;
-    if (s === 'NOT OK' || s === 'FAIL' || s === 'NG') return false;
+    if (s === 'NOT OK' || s === 'N.OK' || s === 'NOK' || s === 'FAIL' || s === 'NG') return false;
   }
   const num = cleanNumber(val);
-  if (num === null) return true; // blank or non-applicable
+  if (num === null) return true;
   if (minVal !== null && maxVal !== null) {
-    return num >= minVal - 1e-6 && num <= maxVal + 1e-6;
+    const lo = Math.min(minVal, maxVal);
+    const hi = Math.max(minVal, maxVal);
+    return num >= lo - 1e-6 && num <= hi + 1e-6;
   }
   return true;
 }

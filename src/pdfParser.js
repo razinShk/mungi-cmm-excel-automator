@@ -46,17 +46,14 @@ export function parseFileNameHints(fileName) {
   if (pm) partNoFromFile = pm[1].toUpperCase();
 
   let filePieceIndex = null;
-  // 1) Leading number: "1-CMM REPORT...", "2-L003823469NCP...", "01_..."
   const lead = base.match(/^0*([1-9]\d?)\s*[-._\s]/);
   if (lead) {
     filePieceIndex = Number(lead[1]);
   }
-  // 2) "report 1-4" or "report 2"
   if (filePieceIndex === null) {
     const rep = base.match(/\breport\s*0*([1-9]\d?)\b/i);
     if (rep) filePieceIndex = Number(rep[1]);
   }
-  // 3) Embedded sample number before date or at end: "..._01_13-11-2026", "... 02_21-10-2026 FULL", "... 02-12-2026_03"
   if (filePieceIndex === null) {
     const beforeDate = base.match(/[_\s.-]0*([1-9])(?=[_\s.-]+\d{1,2}[.,-]\d{1,2}[.,-]\d{2,4})/);
     if (beforeDate) {
@@ -67,7 +64,6 @@ export function parseFileNameHints(fileName) {
     }
   }
 
-  // Date hint in filename: e.g. 7,12,2026 | 8.12.2026 | 13-11-2026
   let dateFromFile = null;
   const dm = base.match(/(\d{1,2})[.,-](\d{1,2})[.,-](20\d{2}|\d{2})\b/);
   if (dm) {
@@ -77,7 +73,6 @@ export function parseFileNameHints(fileName) {
     dateFromFile = `${ dd }/${ mm }/${ yyyy }`;
   }
 
-  // Fallback part name from filename if PDF leaves Part Name blank
   let nameFromFile = base
     .replace(/^0*\d+\s*[-._\s]+/, '')
     .replace(/CMM\s*REPORT/gi, '')
@@ -127,7 +122,6 @@ function extractPageRows(textContent, pageHeight) {
     }
     if (bestLine) {
       bestLine.items.push(it);
-      // Keep running average of top
       bestLine.top =
         (bestLine.top * (bestLine.items.length - 1) + it.top) / bestLine.items.length;
     } else {
@@ -209,7 +203,6 @@ function extractMetadataFromPages(pagesRows, hints) {
           if (!m) continue;
           let val = (m[1] || '').trim();
           if (!val) {
-            // Find closest cell to the right on same row (or within ±4pt top)
             const rightCell = row.cells
               .slice(cIdx + 1)
               .find((rc) => rc.x >= cell.xEnd - 4 && rc.x - cell.xEnd < 200 && !isAnyLabel(rc.text));
@@ -223,14 +216,12 @@ function extractMetadataFromPages(pagesRows, hints) {
           if (lp.key === 'date' && !date) date = val;
         }
 
-        // Also catch part number anywhere in footer/header or Linked Objects (.stp)
         if (!pdfPartNo) {
           const pm = cell.text.match(PART_NO_RE);
           if (pm) pdfPartNo = pm[1].toUpperCase();
         }
       }
 
-      // Catch bottom-left footer date like "6/10/2026" or "05-10-2026"
       if (!date && row.top > 720) {
         for (const cell of row.cells) {
           const dm = cell.text.match(/^(\d{1,2}[\/.-]\d{1,2}[\/.-]20\d{2})$/);
@@ -264,29 +255,37 @@ function extractMetadataFromPages(pagesRows, hints) {
 }
 
 /**
- * Extracts embedded balloon hint from feature names like:
+ * Extracts embedded balloon hints from feature names like:
  *  "14" -> "14"
  *  "circle 2_10" -> "10"
  *  "datum circle C_6" -> "6"
- *  "datum circle B--15" -> "15"
- *  "datum slot C---20 & 22" -> "20"
- *  "distance 06" -> "6"
- *  "distance 09/10" -> "10"
+ *  "distance 7." -> "7"
+ *  "distance 9&10" -> "10" (and allHints=["9","10"])
+ *  "distance 4&5&13&14" -> "14" (and allHints=["4","5","13","14"])
  */
+export function extractBalloonHints(featureName) {
+  const s = String(featureName || '').trim().replace(/\.+$/, '');
+  if (!s) return [];
+  if (/^\d+$/.test(s)) return [String(Number(s))];
+
+  const suffix = s.match(/(?:_|--+)\s*0*([1-9]\d*)(?:\s*(?:&|\/)\s*0*([1-9]\d*))*\s*$/);
+  if (suffix) {
+    const tail = suffix[0].replace(/^(?:_|--+)/, '');
+    return Array.from(tail.matchAll(/0*([1-9]\d*)/g)).map((m) => m[1]);
+  }
+
+  const dist = s.match(/^distance\s+([0-9&\s/.]+)$/i);
+  if (dist) {
+    const nums = Array.from(dist[1].matchAll(/0*([1-9]\d*)/g)).map((m) => m[1]);
+    if (nums.length) return nums;
+  }
+
+  return [];
+}
+
 export function extractBalloonHint(featureName) {
-  const s = String(featureName || '').trim();
-  if (!s) return '';
-  if (/^\d+$/.test(s)) return String(Number(s));
-
-  // Suffix after _ or -- : "circle 2_10", "datum circle B--15"
-  const suffix = s.match(/(?:_|--+)\s*0*([1-9]\d*)(?:\s*(?:&|\/)\s*0*([1-9]\d*))?\s*$/);
-  if (suffix) return suffix[1];
-
-  // "distance 06" or "distance 09/10"
-  const dist = s.match(/^distance\s+0*([1-9]\d*)(?:\/0*([1-9]\d*))?$/i);
-  if (dist) return dist[2] || dist[1];
-
-  return '';
+  const all = extractBalloonHints(featureName);
+  return all.length ? all[all.length - 1] : '';
 }
 
 function detectSectionHeading(row) {
@@ -301,6 +300,19 @@ function detectSectionHeading(row) {
   if (t === 'COMPARISON POINT TABLE') return 'COMPARISON';
   if (t === 'CONTROL VIEW') return 'CONTROL_VIEW';
   return null;
+}
+
+/**
+ * Detects standalone numeric view/balloon callout at top of a page (e.g. "24", "20", "23", "10", "5").
+ */
+function detectPageGroupLabel(rows, firstHeadingTop) {
+  for (const r of rows) {
+    if (firstHeadingTop !== null && r.top >= firstHeadingTop) break;
+    if (r.cells.length === 1 && /^\d{1,3}$/.test(r.cells[0].text.trim())) {
+      return r.cells[0].text.trim();
+    }
+  }
+  return '';
 }
 
 /**
@@ -322,11 +334,11 @@ function detectColumnSchema(row, prevRowText = '') {
     for (const c of row.cells) {
       const t = c.text.trim();
       if (/^(?:Name|Object\s*Name)$/i.test(t)) cols.name = c;
-      else if (/(?:Nom.*X|^Pt\s*X$)/i.test(t)) cols.nomX = c;
+      else if (/(?:Nom.*X|^Pt\s*X$|^Edge\s*Pt\s*X$)/i.test(t)) cols.nomX = c;
       else if (/Meas.*X/i.test(t)) cols.measX = c;
-      else if (/(?:Nom.*Y|^Pt\s*Y$)/i.test(t)) cols.nomY = c;
+      else if (/(?:Nom.*Y|^Pt\s*Y$|^Edge\s*Pt\s*Y$)/i.test(t)) cols.nomY = c;
       else if (/Meas.*Y/i.test(t)) cols.measY = c;
-      else if (/(?:Nom.*Z|^Pt\s*Z$)/i.test(t)) cols.nomZ = c;
+      else if (/(?:Nom.*Z|^Pt\s*Z$|^Edge\s*Pt\s*Z$)/i.test(t)) cols.nomZ = c;
       else if (/Meas.*Z/i.test(t)) cols.measZ = c;
       else if (/^Tol\b/i.test(t)) cols.tol = c;
       else if (/^(?:Surf\s*Dist|Edge\s*Dev|Edge\s*Dist|Dev)$/i.test(t)) cols.dev = c;
@@ -394,7 +406,6 @@ function assignCellsToColumns(row, colsObj) {
   const mapped = {};
 
   for (const cell of row.cells) {
-    // Special case: Name column is always left-aligned and can be wider than the word "Name"
     if (colsObj.name && colsObj.control && cell.x < colsObj.control.x - 10) {
       if (colsObj.charNo && cell.xCenter < (colsObj.charNo.xEnd + colsObj.name.x) / 2) {
         mapped.charNo = mapped.charNo ? `${ mapped.charNo } ${ cell.text }` : cell.text;
@@ -407,7 +418,6 @@ function assignCellsToColumns(row, colsObj) {
     let bestKey = null;
     let bestDist = Infinity;
     for (const [key, hCol] of entries) {
-      // Check horizontal overlap first
       const overlap = Math.min(cell.xEnd, hCol.xEnd + 14) - Math.max(cell.x, hCol.x - 14);
       const dist = Math.abs(cell.xCenter - hCol.xCenter) - (overlap > 0 ? 12 : 0);
       if (dist < bestDist) {
@@ -423,13 +433,11 @@ function assignCellsToColumns(row, colsObj) {
 }
 
 /**
- * Resolves vertically-centered feature names (like "datum circle B" aligned next to Y of X/Y/Z)
- * for contiguous Feature Table rows.
+ * Resolves vertically-centered feature names for contiguous Feature Table rows.
  */
 function resolveFeatureTripletNames(pendingRows, floatingLabels) {
   if (!pendingRows.length) return;
 
-  // Group consecutive X -> Y -> Z (or X -> Y) rows
   let i = 0;
   while (i < pendingRows.length) {
     const r0 = pendingRows[i];
@@ -445,7 +453,6 @@ function resolveFeatureTripletNames(pendingRows, floatingLabels) {
       const topMin = pendingRows[i].top - 7;
       const topMax = pendingRows[end].top + 7;
 
-      // Check inline names on any row in [i..end], or floating labels in [topMin..topMax]
       let groupName = '';
       for (let k = i; k <= end; k++) {
         if (pendingRows[k].featureName) {
@@ -484,16 +491,33 @@ function resolveFeatureTripletNames(pendingRows, floatingLabels) {
 }
 
 /**
+ * Checks if a control string with blank Nominal is a GD&T True Position / Form zone callout
+ * such as "0.500 A B", "0.500 A B C", "Position", "Flatness", etc.
+ */
+function isGdntZoneControl(ctrl, tol) {
+  const c = String(ctrl || '').trim();
+  const tolVal = cleanNumber(tol);
+  if (tolVal === null || tolVal <= 0) return false;
+  if (/^\d+(?:\.\d+)?(?:\s+[A-Z](?:-[A-Z])?)+$/i.test(c)) return true;
+  if (/^(?:Position|True\s*Position|Flatness|Parallelism|Perpendicularity|Concentricity)$/i.test(c)) return true;
+  return false;
+}
+
+/**
  * Normalizes feature category & row key for deterministic cross-piece matching.
  */
-function classifyObservation(section, featureName, control, nom, meas, tol, dev, test) {
+function classifyObservation(section, featureName, control, nom, meas, tol, dev, test, extra = {}) {
   const ctrl = String(control || '').trim();
   const fname = cleanFeatureName(featureName);
 
-  // Skip MMC bonus / GD&T true-position callout rows without nominal (e.g. "0.400 A B C", "16.000±1.000 mating")
+  // Skip MMC mating bonus rows (e.g. "16.000±1.000 mating")
   if (/mating\b/i.test(ctrl)) return null;
+
+  const gdntZone = nom === null && isGdntZoneControl(ctrl, tol);
+
   if (
     nom === null &&
+    !gdntZone &&
     !/^(?:Surface\s*Distance|Edge\s*Distance|Surf|Trim)$/i.test(ctrl) &&
     section !== 'SURFACES' &&
     section !== 'TRIM' &&
@@ -507,7 +531,11 @@ function classifyObservation(section, featureName, control, nom, meas, tol, dev,
   let parameterLabel = ctrl || fname;
   let useDeviation = false;
 
-  if (
+  if (gdntZone) {
+    category = 'GDNT_POS';
+    parameterLabel = fname || ctrl;
+    useDeviation = false;
+  } else if (
     section === 'TRIM' ||
     /Edge\s*Distance/i.test(ctrl) ||
     /^(?:trim\s*pt|T\s*pt)\b/i.test(fname)
@@ -536,10 +564,12 @@ function classifyObservation(section, featureName, control, nom, meas, tol, dev,
   const observationValue = useDeviation ? (dev !== null ? dev : meas) : meas;
   if (observationValue === null) return null;
 
-  const tolParsed = parseTolerance(tol, useDeviation, useDeviation ? null : nom);
-  const balloonHint = extractBalloonHint(fname);
+  const effectiveNom = gdntZone ? cleanNumber(tol) : useDeviation ? null : nom;
+  const tolParsed = parseTolerance(tol, useDeviation, effectiveNom, gdntZone);
+  const balloonHints = extractBalloonHints(fname);
+  const balloonHint = balloonHints.length ? balloonHints[balloonHints.length - 1] : (extra.pageGroupLabel || '');
 
-  const matchKey = `${ category }::${ normalizeKeyStr(fname) }::${ normalizeKeyStr(parameterLabel) }`;
+  const matchKey = `${ category }::${ normalizeKeyStr(fname) }::${ normalizeKeyStr(gdntZone ? ctrl : parameterLabel) }`;
 
   return {
     matchKey,
@@ -547,23 +577,32 @@ function classifyObservation(section, featureName, control, nom, meas, tol, dev,
     section,
     featureName: fname,
     balloonHint,
+    balloonHints,
     control: ctrl,
     parameterLabel,
-    nominal: useDeviation ? null : nom,
+    nominal: effectiveNom,
     toleranceRaw: tol || '',
     toleranceDisplay: tolParsed.display,
     tolParsed,
     useDeviation,
+    isGdntZone: gdntZone,
     meas,
     dev,
     value: observationValue,
-    test: String(test || '').trim()
+    test: String(test || '').trim(),
+    pageIndex: extra.pageIndex || 1,
+    pageGroupLabel: extra.pageGroupLabel || '',
+    nomXYZ: extra.nomXYZ || null,
+    measXYZ: extra.measXYZ || null
   };
 }
 
 function cleanFeatureName(name) {
   return String(name || '')
     .replace(/^[^\wA-Za-z0-9]+/, '')
+    .replace(/[\s_]+$/, '')
+    .replace(/\s+_/g, '_')
+    .replace(/_\s+/g, '_')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -610,7 +649,6 @@ export async function parseCmmPdf(uint8Array, fileName, pdfjsLib) {
     const rows = pagesRows[pIdx];
     const footerCutoff = findFooterCutoff(rows, pageHeights[pIdx]);
 
-    // Check if cover page with CAD MODEL / PIST Calculation and no tables
     const fullPageText = rows.map((r) => r.joined).join('\n');
     const isCoverOnly =
       /\b(?:CAD\s*MODEL|PIST\s*Calculation)\b/i.test(fullPageText) &&
@@ -632,6 +670,8 @@ export async function parseCmmPdf(uint8Array, fileName, pdfjsLib) {
       return null;
     })();
 
+    const pageGroupLabel = detectPageGroupLabel(rows, firstTableOrHeadingTop);
+
     const flushPendingControlRows = () => {
       if (!pendingControlRows.length) return;
       resolveFeatureTripletNames(pendingControlRows, floatingLabels);
@@ -644,7 +684,8 @@ export async function parseCmmPdf(uint8Array, fileName, pdfjsLib) {
           pr.meas,
           pr.tol,
           pr.dev,
-          pr.test
+          pr.test,
+          { pageIndex: pIdx + 1, pageGroupLabel }
         );
         if (obs && !seenKeys.has(obs.matchKey)) {
           seenKeys.add(obs.matchKey);
@@ -658,10 +699,8 @@ export async function parseCmmPdf(uint8Array, fileName, pdfjsLib) {
     for (let rIdx = 0; rIdx < rows.length; rIdx++) {
       const row = rows[rIdx];
       if (row.top >= footerCutoff) break;
-      // Ignore top-right PolyWorks logo or Position X/Y/Z box
       if (row.top < 36 && /PolyWorks/i.test(row.joined)) continue;
 
-      // 1) Check if section heading
       const sec = detectSectionHeading(row);
       if (sec) {
         flushPendingControlRows();
@@ -671,7 +710,6 @@ export async function parseCmmPdf(uint8Array, fileName, pdfjsLib) {
         continue;
       }
 
-      // 2) Check if column header row
       const prevRowText = rIdx > 0 ? rows[rIdx - 1].joined : '';
       const schema = detectColumnSchema(row, prevRowText);
       if (schema) {
@@ -683,23 +721,30 @@ export async function parseCmmPdf(uint8Array, fileName, pdfjsLib) {
         continue;
       }
 
-      // If we saw a section heading (like "Comparison Point Table") and are still reading its metadata preamble ("Units: Millimeters"), wait for the header row
       if (awaitingHeaderForSection || !currentSchema) {
         continue;
       }
 
-      // If this page starts with a 3D CAD diagram (callout boxes) and has a section heading or table header lower down, ignore everything above that first table/heading!
       if (!sawTableOnThisPage && firstTableOrHeadingTop !== null && row.top < firstTableOrHeadingTop) {
         continue;
       }
 
-      // 3) Parse data row according to currentSchema
       if (currentSchema.type === 'MULTI_COORD') {
         const mapped = assignCellsToColumns(row, currentSchema.cols);
         const name = cleanFeatureName(mapped.name || '');
         const dev = cleanNumber(mapped.dev);
         const tol = (mapped.tol || '').trim();
         if (!name || dev === null || !tol) continue;
+
+        const nx = cleanNumber(mapped.nomX);
+        const ny = cleanNumber(mapped.nomY);
+        const nz = cleanNumber(mapped.nomZ);
+        const mx = cleanNumber(mapped.measX);
+        const my = cleanNumber(mapped.measY);
+        const mz = cleanNumber(mapped.measZ);
+
+        const nomXYZ = nx !== null && ny !== null && nz !== null ? { X: nx, Y: ny, Z: nz } : null;
+        const measXYZ = mx !== null && my !== null && mz !== null ? { X: mx, Y: my, Z: mz } : null;
 
         const obs = classifyObservation(
           currentSection || 'SURFACES',
@@ -709,14 +754,19 @@ export async function parseCmmPdf(uint8Array, fileName, pdfjsLib) {
           dev,
           tol,
           dev,
-          mapped.test || ''
+          mapped.test || '',
+          {
+            pageIndex: pIdx + 1,
+            pageGroupLabel,
+            nomXYZ,
+            measXYZ
+          }
         );
         if (obs && !seenKeys.has(obs.matchKey)) {
           seenKeys.add(obs.matchKey);
           observations.push(obs);
         }
       } else if (currentSchema.type === 'CONTROL_TABLE') {
-        // Check if this is a standalone floating feature name cell on the left (vertically centered next to X/Y/Z)
         if (
           currentSchema.cols.name &&
           row.cells.length === 1 &&

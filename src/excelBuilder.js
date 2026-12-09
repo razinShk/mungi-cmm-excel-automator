@@ -7,7 +7,13 @@ import {
   isObservationPass,
   round4
 } from './tolerance.js';
-import { mergeBundleIntoTemplate } from './templateParser.js';
+import {
+  mergeBundleIntoTemplate,
+  isDeviationParam,
+  isSurfaceParam,
+  isTrimParam
+} from './templateParser.js';
+import { patchOriginalTemplateWorkbook } from './templatePatcher.js';
 
 const FONT_NAME = 'Arial';
 
@@ -98,13 +104,22 @@ export function buildReportRowsForBundle(bundle) {
     for (let i = 0; i < merged.length; i++) {
       const tr = merged[i];
       const pr = tr.matchedPdfRow;
-      const isSurfOrTrim = /^surf|^trim/i.test(tr.parameter);
+      const effParam = tr.effectiveParameter || tr.parameter;
+      const isSurfOrTrim = isDeviationParam(effParam);
+      const rawSpec = tr.overrideSpec !== undefined ? tr.overrideSpec : tr.spec;
       const specVal = isSurfOrTrim
-        ? tr.spec !== '' ? cleanNumber(tr.spec) ?? tr.spec : ''
-        : cleanNumber(tr.spec) ?? tr.spec;
+        ? rawSpec !== '' ? cleanNumber(rawSpec) ?? rawSpec : ''
+        : cleanNumber(rawSpec) ?? rawSpec;
 
-      const tolStr = tr.tol || (pr ? pr.toleranceDisplay : '');
-      const tolParsed = parseTolerance(tolStr, isSurfOrTrim, isSurfOrTrim ? tr.spec : cleanNumber(tr.spec));
+      const tolStr = tr.effectiveTol || tr.tol || (pr ? pr.toleranceDisplay : '');
+      const tolParsed =
+        tr.overrideTolParsed ||
+        parseTolerance(
+          tolStr,
+          isSurfOrTrim,
+          isSurfOrTrim ? rawSpec : cleanNumber(rawSpec),
+          Boolean(pr?.isGdntZone)
+        );
 
       const values = new Array(obsColCount).fill('');
       for (let k = 0; k < obsColCount; k++) {
@@ -117,19 +132,21 @@ export function buildReportRowsForBundle(bundle) {
       }
 
       const hasTextOkValues = values.some(
-        (v) => typeof v === 'string' && /^(OK|NOT\s*OK|PASS|FAIL)$/i.test(v.trim())
+        (v) => typeof v === 'string' && /^(OK|N\.?OK|NOT\s*OK|PASS|FAIL)$/i.test(v.trim())
       );
       const isAttributeRow =
         hasTextOkValues ||
         !tolParsed.valid ||
-        (!isSurfOrTrim && cleanNumber(specVal) === null);
+        (!isSurfOrTrim && !tolParsed.isZoneZeroToMax && cleanNumber(specVal) === null);
 
       unified.push({
         srNo: i + 1,
         balloonNo: tr.balloonNo,
-        parameter: tr.parameter,
+        parameter: tr.parameter || effParam,
         spec: specVal,
-        tolDisplay: tolStr || (isSurfOrTrim && tolParsed.valid ? tolParsed.display : 'NA'),
+        tolDisplay: tolParsed.isZoneZeroToMax
+          ? tolParsed.display
+          : tolStr || (isSurfOrTrim && tolParsed.valid ? tolParsed.display : 'NA'),
         tolParsed,
         isDeviationRow: isSurfOrTrim,
         isAttributeRow,
@@ -154,18 +171,18 @@ export function buildReportRowsForBundle(bundle) {
         idx += 3;
         continue;
       }
-      if (/^surf/i.test(r.parameter)) {
+      if (isSurfaceParam(r.parameter)) {
         let end = idx;
-        while (end + 1 < unified.length && /^surf/i.test(unified[end + 1].parameter) && !unified[end + 1].balloonNo) {
+        while (end + 1 < unified.length && isSurfaceParam(unified[end + 1].parameter) && !unified[end + 1].balloonNo) {
           end++;
         }
         if (end > idx) mergeGroups.push({ startOffset: idx, endOffset: end });
         idx = end + 1;
         continue;
       }
-      if (/^trim/i.test(r.parameter)) {
+      if (isTrimParam(r.parameter)) {
         let end = idx;
-        while (end + 1 < unified.length && /^trim/i.test(unified[end + 1].parameter) && !unified[end + 1].balloonNo) {
+        while (end + 1 < unified.length && isTrimParam(unified[end + 1].parameter) && !unified[end + 1].balloonNo) {
           end++;
         }
         if (end > idx) mergeGroups.push({ startOffset: idx, endOffset: end });
@@ -775,8 +792,15 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
 
 /**
  * Generates a single-bundle .xlsx buffer (`Uint8Array`).
+ * When an existing Mungi .xlsx template is matched (<= 5 pieces, standard H..L layout),
+ * patches the original OpenXML workbook in-place so 100% of embedded CAD drawings,
+ * balloon diagrams, OLE objects, and Mungi logos are preserved!
  */
 export async function generateSingleBundleExcel(bundle) {
+  if (bundle.matchedTemplate && bundle.pieceCount <= 5) {
+    const patched = await patchOriginalTemplateWorkbook(bundle);
+    if (patched) return patched;
+  }
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Mungi CMM Automation';
   wb.created = new Date();

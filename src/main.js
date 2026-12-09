@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 
 import { parseCmmPdf } from './pdfParser.js';
 import { groupPdfsIntoBundles } from './bundler.js';
-import { parseExcelTemplate } from './templateParser.js';
+import { parseExcelTemplate, selectBestTemplateSheet } from './templateParser.js';
 import {
   buildReportRowsForBundle,
   generateSingleBundleExcel,
@@ -208,16 +208,15 @@ async function handleIncomingFiles(fileList, isTemplateSlotOnly = false) {
 function recomputeBundlesAndRender() {
   state.bundles = groupPdfsIntoBundles(state.parsedPdfs);
 
-  // Match optional template sheets to bundles by normalized partKey
+  // Match optional template sheets to bundles by normalized partKey (auto-scoring multi-tab workbooks!)
   for (const bundle of state.bundles) {
-    const exactMatch = state.templateSheets.find(
+    const candidates = state.templateSheets.filter(
       (sh) => sh.partKey && sh.partKey === bundle.partKey
     );
-    if (exactMatch) {
-      bundle.matchedTemplate = exactMatch;
-    } else if (state.bundles.length === 1 && state.templateSheets.length === 1) {
-      // Single part + single uploaded template sheet -> pair directly
-      bundle.matchedTemplate = state.templateSheets[0];
+    if (candidates.length > 0) {
+      bundle.matchedTemplate = selectBestTemplateSheet(bundle, candidates);
+    } else if (state.bundles.length === 1 && state.templateSheets.length > 0) {
+      bundle.matchedTemplate = selectBestTemplateSheet(bundle, state.templateSheets);
     } else {
       bundle.matchedTemplate = null;
     }
