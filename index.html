@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#F4F1EA" />
+    <meta
+      name="description"
+      content="Convert PolyWorks CMM inspection PDFs and multi-part bundles into formatted Mungi Engineers Layout Inspection Excel reports with live formulas, 100% in your browser."
+    />
+    <title>Mungi B-12 CMM to Layout Excel</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600&family=Red+Hat+Mono:wght@400;500&family=Red+Hat+Text:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./src/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand-block">
+          <span class="brand-title">Mungi B-12 CMM Layout Automator</span>
+          <span class="privacy-tag">Runs 100% in browser, offline ready</span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" id="install-pwa-btn" class="btn btn-compact" hidden>
+            Install on phone or PC
+          </button>
+          <button type="button" id="clear-all-btn" class="btn btn-compact" hidden>
+            Clear all files
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container workspace" id="app-main">
+      <section class="intro-row" aria-labelledby="page-heading">
+        <div>
+          <h1 id="page-heading">CMM PDF to Layout Inspection Excel</h1>
+          <p class="intro-sub">
+            Drop 5 CMM PDFs for one part or 20+ PDFs across multiple parts. Every reading, tolerance limit, remark and PIST % formula is generated automatically.
+          </p>
+        </div>
+      </section>
+
+      <section class="upload-grid" aria-label="Upload inspection files">
+        <div class="drop-sheet" id="pdf-dropzone">
+          <div class="drop-head">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M12 18v-6M9.5 14.5 12 12l2.5 2.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <h2>1. Add CMM PDFs or bundle</h2>
+          </div>
+          <p class="drop-desc">
+            Select 5 piece PDFs, a 20+ PDF multi-part bundle, or a .zip archive. Out-of-order files sort 1 to 5 automatically.
+          </p>
+          <div class="drop-controls">
+            <label class="btn btn-primary file-trigger" for="pdf-file-input">
+              Select PDFs or .zip
+            </label>
+            <input
+              id="pdf-file-input"
+              type="file"
+              accept=".pdf,.zip,application/pdf,application/zip"
+              multiple
+              class="visually-hidden"
+            />
+            <label class="btn file-trigger folder-trigger" for="folder-file-input">
+              Select part folder
+            </label>
+            <input
+              id="folder-file-input"
+              type="file"
+              webkitdirectory
+              multiple
+              class="visually-hidden"
+            />
+          </div>
+          <p class="drop-count num" id="pdf-count-status">No PDFs loaded yet</p>
+        </div>
+
+        <div class="drop-sheet drop-sheet-secondary" id="tpl-dropzone">
+          <div class="drop-head">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zm0 5h18M9 3v18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <h2>2. Optional existing Excel template</h2>
+          </div>
+          <p class="drop-desc">
+            Have an existing part .xlsx with manual rows (Material, Micrometer, Weight, Balloon No)? Add it to fill CMM readings into it; otherwise skip to generate from scratch.
+          </p>
+          <div class="drop-controls">
+            <label class="btn file-trigger" for="tpl-file-input">
+              Add .xlsx template
+            </label>
+            <input
+              id="tpl-file-input"
+              type="file"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              multiple
+              class="visually-hidden"
+            />
+          </div>
+          <p class="drop-count num" id="tpl-count-status">Mode: Generate full Excel from scratch</p>
+        </div>
+      </section>
+
+      <section id="progress-panel" class="status-sheet" hidden>
+        <div class="progress-row">
+          <label for="parse-progress" id="progress-label">Reading CMM PDFs…</label>
+          <span class="num" id="progress-pct">0%</span>
+        </div>
+        <progress id="parse-progress" max="100" value="0"></progress>
+      </section>
+
+      <div id="live-announcer" class="visually-hidden" role="status" aria-live="polite"></div>
+
+      <section id="error-panel" class="error-sheet" role="alert" hidden>
+        <p id="error-message"></p>
+      </section>
+
+      <section id="empty-state" class="empty-ledger">
+        <p>
+          Waiting for CMM PDFs. All calculations stay on your phone or computer with zero cloud upload and zero AI guesswork.
+        </p>
+      </section>
+
+      <section id="results-section" class="results-area" hidden>
+        <div id="multi-bundle-prompt" class="choice-banner" hidden>
+          <div class="choice-copy">
+            <h2 id="bundle-question-heading">Multiple part bundles detected</h2>
+            <p id="bundle-question-sub">
+              Do you want separate Excel files for each part bundle, or one all-in-one universal Excel workbook?
+            </p>
+          </div>
+          <div class="choice-actions">
+            <button type="button" id="download-universal-btn" class="btn btn-primary">
+              Universal Excel (.xlsx)
+            </button>
+            <button type="button" id="download-separate-zip-btn" class="btn">
+              Separate Excels (.zip)
+            </button>
+          </div>
+        </div>
+
+        <div id="single-bundle-bar" class="choice-banner" hidden>
+          <div class="choice-copy">
+            <h2 id="single-ready-heading">Part report ready</h2>
+            <p id="single-ready-sub">
+              All CMM observations aligned and Excel formulas calculated.
+            </p>
+          </div>
+          <div class="choice-actions">
+            <button type="button" id="download-single-btn" class="btn btn-primary">
+              Download Excel (.xlsx)
+            </button>
+          </div>
+        </div>
+
+        <div class="ledger-header">
+          <h2>Detected part bundles</h2>
+          <span class="ledger-meta num" id="ledger-summary-text"></span>
+        </div>
+
+        <div
+          tabindex="0"
+          role="region"
+          aria-labelledby="bundles-table-caption"
+          class="table-wrapper"
+        >
+          <table class="data-table" id="bundles-table">
+            <caption id="bundles-table-caption" class="visually-hidden">
+              Detected CMM part bundles and PIST summary
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Part number</th>
+                <th scope="col">Part name</th>
+                <th scope="col">Pieces (1 to N)</th>
+                <th scope="col">Output mode</th>
+                <th scope="col">Parameters</th>
+                <th scope="col">Pass / Fail</th>
+                <th scope="col">Average PIST</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="bundles-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="preview-header">
+          <div>
+            <h2 id="preview-heading">Extracted observations preview</h2>
+            <p class="preview-note" id="preview-sub"></p>
+          </div>
+          <div class="preview-controls">
+            <label for="bundle-select" class="select-label">Inspect part:</label>
+            <select id="bundle-select" class="part-select"></select>
+          </div>
+        </div>
+
+        <div
+          tabindex="0"
+          role="region"
+          aria-labelledby="preview-table-caption"
+          class="table-wrapper preview-table-wrapper"
+        >
+          <table class="data-table preview-table" id="preview-table">
+            <caption id="preview-table-caption" class="visually-hidden">
+              Extracted CMM observations and calculated specification limits
+            </caption>
+            <thead id="preview-thead"></thead>
+            <tbody id="preview-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <noscript>
+      <div class="container noscript-notice">
+        JavaScript is required to parse PDFs and build Excel files directly inside your browser.
+      </div>
+    </noscript>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

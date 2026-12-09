@@ -1,0 +1,17 @@
+{
+  "name": "Mungi CMM to Layout Excel",
+  "short_name": "CMM Excel",
+  "description": "Convert PolyWorks CMM PDF bundles into Mungi Layout Inspection Report Excel sheets offline in the browser.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F4F1EA",
+  "theme_color": "#231F1D",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
