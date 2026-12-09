@@ -18,7 +18,10 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 // Application State
 const state = {
   parsedPdfs: [],       // Array of parsed PDF docs
+  uploadedPdfs: [],     // Array of { fileName, url, partNumber, pieceNumber, isCmm }
+  selectedPdfName: '',
   templateSheets: [],   // Array of parsed template sheets from uploaded .xlsx files
+  templateImages: [],   // Array of { sourceFile, name, mimeType, url }
   templateFileNames: [],
   bundles: [],
   selectedBundleKey: ''
@@ -65,6 +68,21 @@ const previewTbody = document.getElementById('preview-tbody');
 
 const clearAllBtn = document.getElementById('clear-all-btn');
 const installPwaBtn = document.getElementById('install-pwa-btn');
+
+const excelImagesSection = document.getElementById('excel-images-section');
+const excelImagesCount = document.getElementById('excel-images-count');
+const excelImagesGrid = document.getElementById('excel-images-grid');
+const imageLightbox = document.getElementById('image-lightbox');
+const lightboxTitle = document.getElementById('lightbox-title');
+const lightboxImg = document.getElementById('lightbox-img');
+const lightboxCloseBtn = document.getElementById('lightbox-close-btn');
+
+const pdfViewerSection = document.getElementById('pdf-viewer-section');
+const pdfViewerCount = document.getElementById('pdf-viewer-count');
+const pdfViewerList = document.getElementById('pdf-viewer-list');
+const pdfViewerActiveName = document.getElementById('pdf-viewer-active-name');
+const pdfViewerOpenLink = document.getElementById('pdf-viewer-open-link');
+const pdfViewerFrame = document.getElementById('pdf-viewer-frame');
 
 function announce(msg) {
   liveAnnouncer.textContent = msg;
@@ -168,6 +186,20 @@ async function handleIncomingFiles(fileList, isTemplateSlotOnly = false) {
           );
           state.templateSheets.push(sh);
         }
+        // Revoke old image URLs from this file and store newly extracted images
+        for (const oldImg of state.templateImages.filter((img) => img.sourceFile === xe.name)) {
+          URL.revokeObjectURL(oldImg.url);
+        }
+        state.templateImages = state.templateImages.filter((img) => img.sourceFile !== xe.name);
+        for (const img of parsedTpl.images || []) {
+          const blob = new Blob([img.bytes], { type: img.mimeType });
+          state.templateImages.push({
+            sourceFile: xe.name,
+            name: img.name,
+            mimeType: img.mimeType,
+            url: URL.createObjectURL(blob)
+          });
+        }
       } catch (err) {
         errors.push(`Template ${ xe.name }: ${ err.message }`);
       }
@@ -179,8 +211,27 @@ async function handleIncomingFiles(fileList, isTemplateSlotOnly = false) {
       const pe = pdfEntries[i];
       setProgress(true, i + 1, totalPdfs, `Extracting CMM PDF ${ i + 1 } of ${ totalPdfs }: ${ pe.name }`);
       try {
+        const pdfBlob = new Blob([pe.bytes], { type: 'application/pdf' });
+        const pdfUrl = URL.createObjectURL(pdfBlob);
+        for (const oldPdf of state.uploadedPdfs.filter((p) => p.fileName === pe.name)) {
+          URL.revokeObjectURL(oldPdf.url);
+        }
+        state.uploadedPdfs = state.uploadedPdfs.filter((p) => p.fileName !== pe.name);
+
         const parsed = await parseCmmPdf(pe.bytes, pe.name, pdfjsLib);
-        if (parsed.observations.length === 0) {
+        const isCmm = parsed.observations.length > 0;
+        state.uploadedPdfs.push({
+          fileName: pe.name,
+          url: pdfUrl,
+          partNumber: parsed.partNumber || '',
+          pieceNumber: parsed.pieceNumber || '',
+          isCmm
+        });
+        if (!state.selectedPdfName) {
+          state.selectedPdfName = pe.name;
+        }
+
+        if (!isCmm) {
           // Skip non-CMM drawing PDFs (like ballooning drawings in a folder upload) with a gentle note
           errors.push(`Skipped ${ pe.name } (no PolyWorks CMM observation table found).`);
           continue;
@@ -239,10 +290,17 @@ function recomputeBundlesAndRender() {
     tplCountStatus.textContent = 'Mode: Generate full Excel from scratch';
   }
 
-  clearAllBtn.hidden = state.parsedPdfs.length === 0 && state.templateSheets.length === 0;
+  clearAllBtn.hidden =
+    state.parsedPdfs.length === 0 &&
+    state.uploadedPdfs.length === 0 &&
+    state.templateSheets.length === 0 &&
+    state.templateImages.length === 0;
+
+  renderExcelImages();
+  renderPdfViewer();
 
   if (state.bundles.length === 0) {
-    emptyState.hidden = false;
+    emptyState.hidden = state.templateImages.length > 0 || state.uploadedPdfs.length > 0;
     resultsSection.hidden = true;
     return;
   }
@@ -628,8 +686,13 @@ downloadSeparateZipBtn.addEventListener('click', async () => {
 });
 
 clearAllBtn.addEventListener('click', () => {
+  for (const img of state.templateImages) URL.revokeObjectURL(img.url);
+  for (const pdf of state.uploadedPdfs) URL.revokeObjectURL(pdf.url);
   state.parsedPdfs = [];
+  state.uploadedPdfs = [];
+  state.selectedPdfName = '';
   state.templateSheets = [];
+  state.templateImages = [];
   state.templateFileNames = [];
   state.bundles = [];
   state.selectedBundleKey = '';
@@ -637,6 +700,123 @@ clearAllBtn.addEventListener('click', () => {
   recomputeBundlesAndRender();
   announce('Cleared all loaded files.');
 });
+
+function renderExcelImages() {
+  if (state.templateImages.length === 0) {
+    excelImagesSection.hidden = true;
+    excelImagesGrid.innerHTML = '';
+    return;
+  }
+  excelImagesSection.hidden = false;
+  excelImagesCount.textContent = `${ state.templateImages.length } ${
+    state.templateImages.length === 1 ? 'image' : 'images'
+  }`;
+  excelImagesGrid.innerHTML = '';
+
+  for (const img of state.templateImages) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'excel-image-card';
+    card.title = `Preview ${ img.name }`;
+
+    const thumb = document.createElement('img');
+    thumb.src = img.url;
+    thumb.alt = img.name;
+    thumb.loading = 'lazy';
+
+    const meta = document.createElement('div');
+    meta.className = 'excel-image-meta';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'excel-image-name num';
+    nameEl.textContent = img.name;
+    const srcEl = document.createElement('span');
+    srcEl.className = 'excel-image-source';
+    srcEl.textContent = img.sourceFile;
+
+    meta.appendChild(nameEl);
+    meta.appendChild(srcEl);
+    card.appendChild(thumb);
+    card.appendChild(meta);
+
+    card.addEventListener('click', () => {
+      lightboxTitle.textContent = `${ img.name } — ${ img.sourceFile }`;
+      lightboxImg.src = img.url;
+      lightboxImg.alt = img.name;
+      imageLightbox.showModal();
+    });
+
+    excelImagesGrid.appendChild(card);
+  }
+}
+
+lightboxCloseBtn.addEventListener('click', () => {
+  imageLightbox.close();
+});
+
+imageLightbox.addEventListener('click', (e) => {
+  if (e.target === imageLightbox) {
+    imageLightbox.close();
+  }
+});
+
+function renderPdfViewer() {
+  if (state.uploadedPdfs.length === 0) {
+    pdfViewerSection.hidden = true;
+    pdfViewerList.innerHTML = '';
+    pdfViewerFrame.src = 'about:blank';
+    pdfViewerActiveName.textContent = 'No PDF selected';
+    pdfViewerOpenLink.hidden = true;
+    return;
+  }
+
+  pdfViewerSection.hidden = false;
+  pdfViewerCount.textContent = `${ state.uploadedPdfs.length } ${
+    state.uploadedPdfs.length === 1 ? 'PDF' : 'PDFs'
+  }`;
+
+  if (!state.uploadedPdfs.some((p) => p.fileName === state.selectedPdfName)) {
+    state.selectedPdfName = state.uploadedPdfs[0].fileName;
+  }
+
+  pdfViewerList.innerHTML = '';
+  for (const pdf of state.uploadedPdfs) {
+    const isActive = pdf.fileName === state.selectedPdfName;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.role = 'tab';
+    btn.ariaSelected = String(isActive);
+    btn.className = `pdf-list-item${ isActive ? ' is-active' : '' }`;
+
+    const title = document.createElement('span');
+    title.className = 'pdf-item-name num';
+    title.textContent = pdf.fileName;
+
+    const sub = document.createElement('span');
+    sub.className = 'pdf-item-meta';
+    sub.textContent = pdf.isCmm
+      ? `${ pdf.partNumber || 'CMM' }${ pdf.pieceNumber ? ` · Piece ${ pdf.pieceNumber }` : '' }`
+      : 'Drawing / non-CMM PDF';
+
+    btn.appendChild(title);
+    btn.appendChild(sub);
+
+    btn.addEventListener('click', () => {
+      state.selectedPdfName = pdf.fileName;
+      renderPdfViewer();
+    });
+
+    pdfViewerList.appendChild(btn);
+
+    if (isActive) {
+      if (pdfViewerFrame.getAttribute('src') !== pdf.url) {
+        pdfViewerFrame.src = pdf.url;
+      }
+      pdfViewerActiveName.textContent = pdf.fileName;
+      pdfViewerOpenLink.href = pdf.url;
+      pdfViewerOpenLink.hidden = false;
+    }
+  }
+}
 
 // PWA Service Worker & Install Prompt for Phone / Desktop Home Screen
 if ('serviceWorker' in navigator) {

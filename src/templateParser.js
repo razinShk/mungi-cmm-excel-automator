@@ -61,10 +61,40 @@ export async function parseExcelTemplate(arrayBuffer, fileName) {
     }
   }
 
+  const images = await extractExcelImages(zip);
+
   return {
     fileName,
-    sheets
+    sheets,
+    images
   };
+}
+
+const IMAGE_MIME_TYPES = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml'
+};
+
+async function extractExcelImages(zip) {
+  const images = [];
+  const entries = Object.values(zip.files).filter(
+    (entry) => !entry.dir && /^xl\/media\//i.test(entry.name)
+  );
+  for (const entry of entries) {
+    const extMatch = /\.([a-z0-9]+)$/i.exec(entry.name);
+    const ext = extMatch ? extMatch[1].toLowerCase() : '';
+    const mimeType = IMAGE_MIME_TYPES[ext];
+    if (!mimeType) continue;
+    const bytes = await entry.async('uint8array');
+    const name = entry.name.split('/').pop() || entry.name;
+    images.push({ name, path: entry.name, mimeType, bytes });
+  }
+  return images;
 }
 
 async function readZipText(zip, path) {

@@ -232,7 +232,50 @@
           </table>
         </div>
       </section>
+
+      <section id="excel-images-section" class="media-section" hidden>
+        <div class="ledger-header">
+          <div>
+            <h2>Embedded Excel drawings &amp; images</h2>
+            <p class="preview-note">Images extracted from uploaded .xlsx templates. Click any image to zoom.</p>
+          </div>
+          <span class="ledger-meta num" id="excel-images-count"></span>
+        </div>
+        <div id="excel-images-grid" class="excel-images-grid"></div>
+      </section>
+
+      <section id="pdf-viewer-section" class="media-section" hidden>
+        <div class="ledger-header">
+          <div>
+            <h2>Uploaded PDFs viewer</h2>
+            <p class="preview-note">Select any uploaded PDF to preview it directly in the browser.</p>
+          </div>
+          <span class="ledger-meta num" id="pdf-viewer-count"></span>
+        </div>
+        <div class="pdf-viewer-layout">
+          <div id="pdf-viewer-list" class="pdf-viewer-list" role="tablist" aria-label="Uploaded PDFs"></div>
+          <div class="pdf-viewer-frame-wrap">
+            <div class="pdf-viewer-toolbar">
+              <span id="pdf-viewer-active-name" class="num">No PDF selected</span>
+              <a id="pdf-viewer-open-link" class="btn btn-compact" href="#" target="_blank" rel="noopener" hidden>
+                Open in new tab
+              </a>
+            </div>
+            <iframe id="pdf-viewer-frame" class="pdf-viewer-frame" title="Uploaded PDF preview"></iframe>
+          </div>
+        </div>
+      </section>
     </main>
+
+    <dialog id="image-lightbox" class="image-lightbox" aria-label="Embedded image preview">
+      <div class="lightbox-header">
+        <span id="lightbox-title" class="num"></span>
+        <button type="button" id="lightbox-close-btn" class="btn btn-compact">Close</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" src="" alt="Embedded Excel drawing" />
+      </div>
+    </dialog>
 
     <noscript>
       <div class="container noscript-notice">
