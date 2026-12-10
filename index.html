@@ -40,19 +40,27 @@
     <nav class="app-nav" id="app-nav" aria-label="Workspace sections">
       <div class="container app-nav-inner">
         <button type="button" class="nav-tab is-active" data-tab="upload">
-          Upload &amp; Bundles
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="nav-label">Upload</span>
         </button>
         <button type="button" class="nav-tab" data-tab="preview">
-          Preview &amp; Edit
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 10h18M3 15h18M3 20h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span class="nav-label">Preview</span>
         </button>
         <button type="button" class="nav-tab" data-tab="images">
-          Excel Images <span class="nav-badge num" id="nav-images-badge" hidden>0</span>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m7 15 3-3 3 3 4-4 2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="nav-label">Images</span>
+          <span class="nav-badge num" id="nav-images-badge" hidden>0</span>
         </button>
         <button type="button" class="nav-tab" data-tab="pdfs">
-          PDF Viewer <span class="nav-badge num" id="nav-pdfs-badge" hidden>0</span>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="nav-label">PDFs</span>
+          <span class="nav-badge num" id="nav-pdfs-badge" hidden>0</span>
         </button>
         <button type="button" class="nav-tab" data-tab="history">
-          History <span class="nav-badge num" id="nav-history-badge" hidden>0</span>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span class="nav-label">History</span>
+          <span class="nav-badge num" id="nav-history-badge" hidden>0</span>
         </button>
       </div>
     </nav>
@@ -140,6 +148,31 @@
             />
           </div>
           <p class="drop-count num" id="tpl-count-status">Mode: Generate full Excel from scratch</p>
+        </div>
+
+        <div class="drop-sheet drop-sheet-secondary" id="diagram-upload-card">
+          <div class="drop-head">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5zm4 10 3-3 2 2 4-4 3 3"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <h2>3. Optional drawing diagram (Image or PDF)</h2>
+          </div>
+          <p class="drop-desc">
+            Upload your ballooned part drawing (.png, .jpg, or .pdf) to view it while editing or auto-sort rows with AI.
+          </p>
+          <div class="drop-controls">
+            <label class="btn file-trigger" for="diagram-image-input">
+              Select diagram (img/PDF)
+            </label>
+          </div>
+          <p class="drop-count num" id="diagram-upload-status">Optional — no diagram loaded</p>
         </div>
       </section>
 
@@ -233,14 +266,23 @@
           </div>
           <div class="preview-controls">
             <label class="btn btn-compact file-trigger" for="diagram-image-input">
-              Upload diagram image
+              Upload diagram (img/PDF)
             </label>
             <input
               id="diagram-image-input"
               type="file"
-              accept="image/*"
+              accept="image/*,.pdf,application/pdf"
               class="visually-hidden"
             />
+            <button type="button" id="analyze-drawing-btn" class="btn btn-compact btn-primary" hidden>
+              AI Sort by Drawing
+            </button>
+            <button type="button" id="ai-sort-toggle-btn" class="btn btn-compact" hidden>
+              Show AI Summary
+            </button>
+            <button type="button" id="pin-cols-btn" class="btn btn-compact is-pinned" title="Stick Sr., Balloon, and Nominal columns on the left">
+              📌 Columns Pinned
+            </button>
             <button type="button" id="reset-row-order-btn" class="btn btn-compact" hidden>
               Reset row order
             </button>
@@ -266,6 +308,29 @@
           </div>
           <div class="diagram-ref-body" id="diagram-ref-body">
             <img id="diagram-ref-img" src="" alt="Uploaded part diagram reference" />
+          </div>
+        </div>
+
+        <div id="ai-sort-summary" class="ai-sort-summary" hidden>
+          <div class="ai-sort-header">
+            <strong id="ai-sort-title">AI Drawing Sort Summary</strong>
+            <button type="button" id="ai-sort-close-btn" class="btn btn-compact">Hide</button>
+          </div>
+          <div id="ai-sort-extracted" class="ai-sort-extracted"></div>
+          <div class="ai-sort-table-wrap">
+            <table class="data-table ai-sort-table">
+              <thead>
+                <tr>
+                  <th>Before Sr.</th>
+                  <th>After Sr.</th>
+                  <th>Balloon</th>
+                  <th>Parameter</th>
+                  <th>Nominal</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="ai-sort-tbody"></tbody>
+            </table>
           </div>
         </div>
 

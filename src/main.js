@@ -20,6 +20,7 @@ import {
   loadHistoryBatches,
   deleteHistoryBatch
 } from './storage.js';
+import { analyzeDrawingImage, matchAndSortRowsByDrawing } from './drawingAnalyzer.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -76,6 +77,8 @@ const previewHeading = document.getElementById('preview-heading');
 const previewSub = document.getElementById('preview-sub');
 const previewThead = document.getElementById('preview-thead');
 const previewTbody = document.getElementById('preview-tbody');
+const previewTable = document.getElementById('preview-table');
+const pinColsBtn = document.getElementById('pin-cols-btn');
 
 const clearAllBtn = document.getElementById('clear-all-btn');
 const installPwaBtn = document.getElementById('install-pwa-btn');
@@ -96,7 +99,15 @@ const pdfViewerOpenLink = document.getElementById('pdf-viewer-open-link');
 const pdfViewerFrame = document.getElementById('pdf-viewer-frame');
 
 const diagramImageInput = document.getElementById('diagram-image-input');
+const diagramUploadStatus = document.getElementById('diagram-upload-status');
+const analyzeDrawingBtn = document.getElementById('analyze-drawing-btn');
+const aiSortToggleBtn = document.getElementById('ai-sort-toggle-btn');
 const resetRowOrderBtn = document.getElementById('reset-row-order-btn');
+const aiSortSummary = document.getElementById('ai-sort-summary');
+const aiSortTitle = document.getElementById('ai-sort-title');
+const aiSortCloseBtn = document.getElementById('ai-sort-close-btn');
+const aiSortExtracted = document.getElementById('ai-sort-extracted');
+const aiSortTbody = document.getElementById('ai-sort-tbody');
 const diagramRefPanel = document.getElementById('diagram-reference-panel');
 const diagramRefName = document.getElementById('diagram-ref-name');
 const diagramRefBody = document.getElementById('diagram-ref-body');
@@ -539,17 +550,30 @@ function renderPreviewTable(bundle) {
   })`;
 
   resetRowOrderBtn.hidden = !Array.isArray(bundle.rowOrder);
+  aiSortToggleBtn.hidden = !bundle.lastAiSort;
+  if (bundle.lastAiSort) {
+    aiSortToggleBtn.textContent = aiSortSummary.hidden ? 'Show AI Summary' : 'Hide AI Summary';
+  }
 
   previewThead.innerHTML = '';
   const headTr = document.createElement('tr');
-  const cols = ['Order', 'Sr.', 'Balloon', 'Parameter', 'Nominal', 'Tolerance', 'Inst.'];
-  for (let k = 0; k < report.obsColCount; k++) cols.push(`Obs ${ k + 1 }`);
-  cols.push('Remark', 'Max', 'Min');
+  const cols = [
+    { label: 'Order', cls: 'col-order' },
+    { label: 'Sr.', cls: 'col-sr' },
+    { label: 'Balloon', cls: 'col-balloon' },
+    { label: 'Nominal', cls: 'col-nominal' },
+    { label: 'Parameter', cls: '' },
+    { label: 'Tolerance', cls: '' },
+    { label: 'Inst.', cls: '' }
+  ];
+  for (let k = 0; k < report.obsColCount; k++) cols.push({ label: `Obs ${ k + 1 }`, cls: '' });
+  cols.push({ label: 'Remark', cls: '' }, { label: 'Max', cls: '' }, { label: 'Min', cls: '' });
 
   for (const c of cols) {
     const th = document.createElement('th');
     th.scope = 'col';
-    th.textContent = c;
+    if (c.cls) th.className = c.cls;
+    th.textContent = c.label;
     headTr.appendChild(th);
   }
   previewThead.appendChild(headTr);
@@ -611,7 +635,7 @@ function renderPreviewTable(bundle) {
     };
 
     const orderTd = document.createElement('td');
-    orderTd.className = 'row-order-cell';
+    orderTd.className = 'row-order-cell col-order';
     const dragHandle = document.createElement('span');
     dragHandle.className = 'row-drag-handle';
     dragHandle.textContent = '⋮⋮';
@@ -680,10 +704,10 @@ function renderPreviewTable(bundle) {
       });
     };
 
-    addCell(r.srNo, 'num-cell');
-    makeEditable(addCell(r.balloonNo, 'code-cell'), 'balloonNo');
+    addCell(r.srNo, 'num-cell col-sr');
+    makeEditable(addCell(r.balloonNo, 'code-cell col-balloon'), 'balloonNo');
+    makeEditable(addCell(formatNum3(r.spec), 'num-cell col-nominal'), 'spec');
     makeEditable(addCell(r.parameter), 'parameter');
-    makeEditable(addCell(formatNum3(r.spec), 'num-cell'), 'spec');
     makeEditable(addCell(r.tolDisplay, 'code-cell'), 'tolerance');
     makeEditable(addCell(r.instrument), 'instrument');
 
@@ -847,7 +871,17 @@ downloadSeparateZipBtn.addEventListener('click', async () => {
   }
 });
 
-clearAllBtn.addEventListener('click', () => {
+clearAllBtn.addEventListener('click', async () => {
+  const hasWork =
+    state.uploadedPdfs.length > 0 ||
+    state.templateFileNames.length > 0 ||
+    Boolean(state.diagramImage);
+  if (hasWork) {
+    const partsLabel = state.bundles.map((b) => b.partNumber).filter(Boolean).slice(0, 3).join(', ');
+    await recordHistoryBatch(
+      `Saved before clear${ partsLabel ? ` — ${ partsLabel }` : '' }`
+    );
+  }
   for (const img of state.templateImages) URL.revokeObjectURL(img.url);
   for (const pdf of state.uploadedPdfs) URL.revokeObjectURL(pdf.url);
   if (state.diagramImage) URL.revokeObjectURL(state.diagramImage.url);
@@ -864,7 +898,7 @@ clearAllBtn.addEventListener('click', () => {
   showError('');
   recomputeBundlesAndRender();
   clearWorkspace();
-  announce('Cleared all loaded files.');
+  announce('Saved to history and cleared all loaded files.');
 });
 
 function updateNavBadges() {
@@ -953,22 +987,60 @@ function reorderBundleRow(bundle, fromIdx, toIdx, totalRows) {
   persistWorkspace();
 }
 
+previewTable.classList.add('pin-key-cols');
+
+pinColsBtn.addEventListener('click', () => {
+  const pinned = previewTable.classList.toggle('pin-key-cols');
+  pinColsBtn.classList.toggle('is-pinned', pinned);
+  pinColsBtn.textContent = pinned ? '📌 Columns Pinned' : 'Pin Sr/Balloon/Nominal';
+});
+
 resetRowOrderBtn.addEventListener('click', () => {
   const current = state.bundles.find((b) => b.partKey === state.selectedBundleKey) || state.bundles[0];
   if (!current) return;
   delete current.rowOrder;
+  delete current.aiExtraRows;
+  delete current.lastAiSort;
+  aiSortSummary.hidden = true;
   renderPreviewTable(current);
+  renderBundlesTable();
+  persistWorkspace();
   announce('Reset row order to default.');
 });
 
-diagramImageInput.addEventListener('change', (e) => {
+async function pdfFirstPageToPngBlob(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+  const page = await pdf.getPage(1);
+  const viewport = page.getViewport({ scale: 2.0 });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  const ctx = canvas.getContext('2d');
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+diagramImageInput.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   if (state.diagramImage) URL.revokeObjectURL(state.diagramImage.url);
+
+  let imageBlob = file;
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    try {
+      imageBlob = await pdfFirstPageToPngBlob(file);
+    } catch (err) {
+      showError(`Could not render PDF diagram: ${ err.message }`);
+      diagramImageInput.value = '';
+      return;
+    }
+  }
+
   state.diagramImage = {
     name: file.name,
-    blob: file,
-    url: URL.createObjectURL(file),
+    blob: imageBlob,
+    url: URL.createObjectURL(imageBlob),
     rotation: 0,
     zoom: 1,
     panX: 0,
@@ -977,8 +1049,97 @@ diagramImageInput.addEventListener('change', (e) => {
   diagramImageInput.value = '';
   renderDiagramReference();
   persistWorkspace();
-  announce(`Loaded diagram image ${ file.name }.`);
+  announce(`Loaded diagram ${ file.name }.`);
 });
+
+analyzeDrawingBtn.addEventListener('click', async () => {
+  if (!state.diagramImage?.blob) {
+    showError('Please upload a diagram image first.');
+    return;
+  }
+  const current = state.bundles.find((b) => b.partKey === state.selectedBundleKey) || state.bundles[0];
+  if (!current) {
+    showError('Please upload CMM PDFs first.');
+    return;
+  }
+
+  const origText = analyzeDrawingBtn.textContent;
+  analyzeDrawingBtn.disabled = true;
+  analyzeDrawingBtn.textContent = 'Analyzing drawing…';
+  showError('');
+
+  try {
+    const items = await analyzeDrawingImage(state.diagramImage.blob);
+    const report = buildReportRowsForBundle(current);
+    const { matchedCount, addedCount, totalItems, extractedItems, changes } = matchAndSortRowsByDrawing(
+      current,
+      report.rows,
+      items,
+      report.obsColCount
+    );
+    current.lastAiSort = { matchedCount, addedCount, totalItems, extractedItems, changes };
+    renderAiSortSummary(matchedCount, totalItems, extractedItems, changes);
+    renderPreviewTable(current);
+    renderBundlesTable();
+    persistWorkspace();
+    announce(`AI matched ${ matchedCount } rows from ${ totalItems } drawing balloons and sorted by balloon number.`);
+  } catch (err) {
+    showError(`AI Drawing Analysis failed: ${ err.message }`);
+  } finally {
+    analyzeDrawingBtn.disabled = false;
+    analyzeDrawingBtn.textContent = origText;
+  }
+});
+
+aiSortCloseBtn.addEventListener('click', () => {
+  aiSortSummary.hidden = true;
+  aiSortToggleBtn.textContent = 'Show AI Summary';
+});
+
+aiSortToggleBtn.addEventListener('click', () => {
+  const current = state.bundles.find((b) => b.partKey === state.selectedBundleKey) || state.bundles[0];
+  if (!current?.lastAiSort) return;
+  if (aiSortSummary.hidden) {
+    const { matchedCount, totalItems, extractedItems, changes } = current.lastAiSort;
+    renderAiSortSummary(matchedCount, totalItems, extractedItems, changes);
+    aiSortToggleBtn.textContent = 'Hide AI Summary';
+  } else {
+    aiSortSummary.hidden = true;
+    aiSortToggleBtn.textContent = 'Show AI Summary';
+  }
+});
+
+function renderAiSortSummary(matchedCount, totalItems, extractedItems, changes) {
+  aiSortTitle.textContent = `AI Drawing Sort: ${ matchedCount } rows matched from ${ totalItems } balloons`;
+  aiSortExtracted.innerHTML = '';
+  for (const item of extractedItems) {
+    const chip = document.createElement('span');
+    chip.className = 'ai-balloon-chip num';
+    chip.textContent = `#${ item.balloon } → ${ item.nominal }`;
+    aiSortExtracted.appendChild(chip);
+  }
+
+  aiSortTbody.innerHTML = '';
+  for (const ch of changes) {
+    const tr = document.createElement('tr');
+    const cells = [ch.oldPos, ch.newPos, ch.balloon, ch.parameter, ch.nominal, ch.status];
+    cells.forEach((val, idx) => {
+      const td = document.createElement('td');
+      if (idx === 0 || idx === 1 || idx === 2 || idx === 4) td.className = 'num-cell';
+      if (idx === 5) {
+        const badge = document.createElement('span');
+        badge.className = `badge ${ ch.status === 'Unmatched' ? 'badge-neutral' : 'badge-ok' }`;
+        badge.textContent = val;
+        td.appendChild(badge);
+      } else {
+        td.textContent = val === null || val === undefined ? '' : String(val);
+      }
+      tr.appendChild(td);
+    });
+    aiSortTbody.appendChild(tr);
+  }
+  aiSortSummary.hidden = false;
+}
 
 diagramRotateBtn.addEventListener('click', () => {
   if (!state.diagramImage) return;
@@ -1116,11 +1277,15 @@ diagramClearBtn.addEventListener('click', () => {
 function renderDiagramReference() {
   if (!state.diagramImage) {
     diagramRefPanel.hidden = true;
+    analyzeDrawingBtn.hidden = true;
+    if (diagramUploadStatus) diagramUploadStatus.textContent = 'Optional — no diagram loaded';
     diagramRefImg.src = '';
     diagramRefImg.style.transform = '';
     return;
   }
   diagramRefPanel.hidden = false;
+  analyzeDrawingBtn.hidden = false;
+  if (diagramUploadStatus) diagramUploadStatus.textContent = `Loaded: ${ state.diagramImage.name }`;
   const isMin = Boolean(state.diagramImage.minimized);
   diagramRefPanel.classList.toggle('is-minimized', isMin);
   diagramMinBtn.textContent = isMin ? '▢' : '_';
@@ -1254,10 +1419,12 @@ function renderPdfViewer() {
 function persistWorkspace() {
   const bundleCustomizations = {};
   for (const b of state.bundles) {
-    if (b.rowOrder || b.rowEdits) {
+    if (b.rowOrder || b.rowEdits || b.aiExtraRows) {
       bundleCustomizations[b.partKey] = {
         rowOrder: b.rowOrder || null,
-        rowEdits: b.rowEdits || null
+        rowEdits: b.rowEdits || null,
+        aiExtraRows: b.aiExtraRows || null,
+        lastAiSort: b.lastAiSort || null
       };
     }
   }
@@ -1296,10 +1463,12 @@ function persistWorkspace() {
 async function recordHistoryBatch(label) {
   const bundleCustomizations = {};
   for (const b of state.bundles) {
-    if (b.rowOrder || b.rowEdits) {
+    if (b.rowOrder || b.rowEdits || b.aiExtraRows) {
       bundleCustomizations[b.partKey] = {
         rowOrder: b.rowOrder || null,
-        rowEdits: b.rowEdits || null
+        rowEdits: b.rowEdits || null,
+        aiExtraRows: b.aiExtraRows || null,
+        lastAiSort: b.lastAiSort || null
       };
     }
   }
@@ -1458,6 +1627,8 @@ function applySnapshotToState(saved) {
       if (cust) {
         if (cust.rowOrder) b.rowOrder = cust.rowOrder;
         if (cust.rowEdits) b.rowEdits = cust.rowEdits;
+        if (cust.aiExtraRows) b.aiExtraRows = cust.aiExtraRows;
+        if (cust.lastAiSort) b.lastAiSort = cust.lastAiSort;
       }
     }
     if (state.bundles.length > 0) {

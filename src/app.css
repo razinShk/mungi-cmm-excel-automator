@@ -894,6 +894,208 @@ tr.is-drag-over {
   gap: var(--space-xs);
 }
 
+/* AI Sorting Before & After Summary */
+.ai-sort-summary {
+  margin-bottom: var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-paper-2);
+  overflow: hidden;
+}
+
+.ai-sort-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-paper);
+}
+
+.ai-sort-extracted {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.ai-balloon-chip {
+  font-size: 0.78rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-paper-3);
+  border: 1px solid var(--color-line);
+  color: var(--color-ink);
+}
+
+.ai-sort-table-wrap {
+  max-height: 240px;
+  overflow: auto;
+}
+
+.nav-icon {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.btn.is-pinned {
+  background: var(--color-ink);
+  color: var(--color-paper);
+  border-color: var(--color-ink);
+}
+
+/* Sticky Left Columns (Order, Sr., Balloon, Nominal) */
+.preview-table.pin-key-cols th.col-order,
+.preview-table.pin-key-cols td.col-order {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  min-width: 82px;
+  width: 82px;
+  background: var(--color-paper);
+}
+
+.preview-table.pin-key-cols th.col-sr,
+.preview-table.pin-key-cols td.col-sr {
+  position: sticky;
+  left: 82px;
+  z-index: 3;
+  min-width: 44px;
+  width: 44px;
+  background: var(--color-paper);
+}
+
+.preview-table.pin-key-cols th.col-balloon,
+.preview-table.pin-key-cols td.col-balloon {
+  position: sticky;
+  left: 126px;
+  z-index: 3;
+  min-width: 68px;
+  width: 68px;
+  background: var(--color-paper);
+}
+
+.preview-table.pin-key-cols th.col-nominal,
+.preview-table.pin-key-cols td.col-nominal {
+  position: sticky;
+  left: 194px;
+  z-index: 3;
+  min-width: 80px;
+  width: 80px;
+  background: var(--color-paper);
+  box-shadow: 3px 0 6px -2px rgba(15, 23, 42, 0.14);
+}
+
+.preview-table.pin-key-cols thead th.col-order,
+.preview-table.pin-key-cols thead th.col-sr,
+.preview-table.pin-key-cols thead th.col-balloon,
+.preview-table.pin-key-cols thead th.col-nominal {
+  z-index: 5;
+  background: var(--color-paper-2);
+}
+
+/* Mobile-Friendly Footer Navigation & Touch Layout */
+@media (max-width: 768px) {
+  .workspace {
+    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .app-nav {
+    position: fixed;
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 45;
+    border-top: 1px solid var(--color-line);
+    border-bottom: none;
+    background: var(--color-paper);
+    box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.1);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .app-nav-inner {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+    padding: 4px 6px;
+    overflow: visible;
+  }
+
+  .nav-tab {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 4px;
+    min-height: 52px;
+    font-size: 0.72rem;
+    border-radius: var(--radius-sm);
+  }
+
+  .nav-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .nav-badge {
+    position: absolute;
+    top: 3px;
+    right: 6px;
+    min-width: 16px;
+    height: 16px;
+    font-size: 0.65rem;
+    padding-inline: 4px;
+  }
+
+  .preview-controls {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .preview-controls .btn,
+  .preview-controls .part-select {
+    font-size: 0.82rem;
+  }
+
+  .floating-diagram {
+    top: 64px;
+    right: 8px;
+    width: calc(100vw - 16px);
+    height: 260px;
+  }
+
+  .preview-table.pin-key-cols th.col-order,
+  .preview-table.pin-key-cols td.col-order {
+    min-width: 74px;
+    width: 74px;
+  }
+
+  .preview-table.pin-key-cols th.col-sr,
+  .preview-table.pin-key-cols td.col-sr {
+    left: 74px;
+    min-width: 38px;
+    width: 38px;
+  }
+
+  .preview-table.pin-key-cols th.col-balloon,
+  .preview-table.pin-key-cols td.col-balloon {
+    left: 112px;
+    min-width: 58px;
+    width: 58px;
+  }
+
+  .preview-table.pin-key-cols th.col-nominal,
+  .preview-table.pin-key-cols td.col-nominal {
+    left: 170px;
+    min-width: 70px;
+    width: 70px;
+  }
+}
+
 .row-order-cell {
   white-space: nowrap;
   display: flex;

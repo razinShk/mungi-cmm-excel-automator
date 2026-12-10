@@ -343,8 +343,10 @@ export function buildReportRowsForBundle(bundle) {
 }
 
 function applyRowCustomizations(rows, bundle) {
+  const extraRows = Array.isArray(bundle?.aiExtraRows) ? bundle.aiExtraRows : [];
+  const combined = [...rows, ...extraRows];
   const rowEdits = bundle?.rowEdits || {};
-  const editedRows = rows.map((row, idx) => {
+  const editedRows = combined.map((row, idx) => {
     const edit = rowEdits[idx];
     if (!edit) return { ...row, _origIdx: idx };
     const next = { ...row, _origIdx: idx };
@@ -353,6 +355,7 @@ function applyRowCustomizations(rows, bundle) {
     if (edit.spec !== undefined) next.spec = edit.spec;
     if (edit.tolerance !== undefined) {
       next.tolerance = edit.tolerance;
+      next.tolDisplay = edit.tolerance;
       next.tolParsed = parseTolerance(edit.tolerance);
     }
     if (edit.instrument !== undefined) next.instrument = edit.instrument;
