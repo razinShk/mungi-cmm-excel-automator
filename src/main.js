@@ -12,6 +12,14 @@ import {
   generateSeparateExcelsZip
 } from './excelBuilder.js';
 import { buildMinMaxFormulas, cleanNumber, isObservationPass } from './tolerance.js';
+import {
+  saveWorkspace,
+  loadWorkspace,
+  clearWorkspace,
+  addHistoryBatch,
+  loadHistoryBatches,
+  deleteHistoryBatch
+} from './storage.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -22,9 +30,12 @@ const state = {
   selectedPdfName: '',
   templateSheets: [],   // Array of parsed template sheets from uploaded .xlsx files
   templateImages: [],   // Array of { sourceFile, name, mimeType, url }
+  diagramImage: null,   // { name, url } uploaded in preview section
   templateFileNames: [],
   bundles: [],
-  selectedBundleKey: ''
+  selectedBundleKey: '',
+  activeTab: 'upload',
+  historyBatches: []
 };
 
 // DOM Elements
@@ -83,6 +94,37 @@ const pdfViewerList = document.getElementById('pdf-viewer-list');
 const pdfViewerActiveName = document.getElementById('pdf-viewer-active-name');
 const pdfViewerOpenLink = document.getElementById('pdf-viewer-open-link');
 const pdfViewerFrame = document.getElementById('pdf-viewer-frame');
+
+const diagramImageInput = document.getElementById('diagram-image-input');
+const resetRowOrderBtn = document.getElementById('reset-row-order-btn');
+const diagramRefPanel = document.getElementById('diagram-reference-panel');
+const diagramRefName = document.getElementById('diagram-ref-name');
+const diagramRefBody = document.getElementById('diagram-ref-body');
+const diagramRefImg = document.getElementById('diagram-ref-img');
+const diagramDragHeader = document.getElementById('diagram-drag-header');
+const diagramDockLeftBtn = document.getElementById('diagram-dock-left-btn');
+const diagramDockRightBtn = document.getElementById('diagram-dock-right-btn');
+const diagramZoomOutBtn = document.getElementById('diagram-zoom-out-btn');
+const diagramZoomInBtn = document.getElementById('diagram-zoom-in-btn');
+const diagramZoomLabel = document.getElementById('diagram-zoom-label');
+const diagramRotateBtn = document.getElementById('diagram-rotate-btn');
+const diagramZoomBtn = document.getElementById('diagram-zoom-btn');
+const diagramMinBtn = document.getElementById('diagram-min-btn');
+const diagramClearBtn = document.getElementById('diagram-clear-btn');
+
+const appNav = document.getElementById('app-nav');
+const navImagesBadge = document.getElementById('nav-images-badge');
+const navPdfsBadge = document.getElementById('nav-pdfs-badge');
+const navHistoryBadge = document.getElementById('nav-history-badge');
+const historySection = document.getElementById('history-section');
+const historyCount = document.getElementById('history-count');
+const historyList = document.getElementById('history-list');
+const introRow = document.querySelector('.intro-row');
+const uploadGrid = document.querySelector('.upload-grid');
+const bundlesLedgerHeader = resultsSection.querySelector('.ledger-header');
+const bundlesTableWrap = document.getElementById('bundles-table').closest('.table-wrapper');
+const previewHeader = resultsSection.querySelector('.preview-header');
+const previewTableWrap = document.querySelector('.preview-table-wrapper');
 
 function announce(msg) {
   liveAnnouncer.textContent = msg;
@@ -197,6 +239,7 @@ async function handleIncomingFiles(fileList, isTemplateSlotOnly = false) {
             sourceFile: xe.name,
             name: img.name,
             mimeType: img.mimeType,
+            blob,
             url: URL.createObjectURL(blob)
           });
         }
@@ -222,6 +265,7 @@ async function handleIncomingFiles(fileList, isTemplateSlotOnly = false) {
         const isCmm = parsed.observations.length > 0;
         state.uploadedPdfs.push({
           fileName: pe.name,
+          blob: pdfBlob,
           url: pdfUrl,
           partNumber: parsed.partNumber || '',
           pieceNumber: parsed.pieceNumber || '',
@@ -246,6 +290,13 @@ async function handleIncomingFiles(fileList, isTemplateSlotOnly = false) {
 
     setProgress(false);
     recomputeBundlesAndRender();
+    persistWorkspace();
+    const partsLabel = state.bundles.map((b) => b.partNumber).filter(Boolean).slice(0, 3).join(', ');
+    await recordHistoryBatch(
+      `${ pdfEntries.length > 0 ? `PDF Batch (${ pdfEntries.length })` : 'Excel Template' }${
+        partsLabel ? ` — ${ partsLabel }` : ''
+      }`
+    );
 
     if (errors.length > 0) {
       showError(errors.join('  '));
@@ -298,10 +349,12 @@ function recomputeBundlesAndRender() {
 
   renderExcelImages();
   renderPdfViewer();
+  updateNavBadges();
 
   if (state.bundles.length === 0) {
     emptyState.hidden = state.templateImages.length > 0 || state.uploadedPdfs.length > 0;
     resultsSection.hidden = true;
+    applyActiveTabVisibility();
     return;
   }
 
@@ -333,6 +386,7 @@ function recomputeBundlesAndRender() {
     state.selectedBundleKey = state.bundles[0].partKey;
   }
   renderBundleSelectorAndPreview();
+  applyActiveTabVisibility();
 
   announce(
     `Ready: ${ state.bundles.length } part ${
@@ -484,9 +538,11 @@ function renderPreviewTable(bundle) {
     bundle.matchedTemplate ? 'Merged with uploaded Excel template' : 'Generated directly from CMM PDFs'
   })`;
 
+  resetRowOrderBtn.hidden = !Array.isArray(bundle.rowOrder);
+
   previewThead.innerHTML = '';
   const headTr = document.createElement('tr');
-  const cols = ['Sr.', 'Balloon', 'Parameter', 'Nominal', 'Tolerance', 'Inst.'];
+  const cols = ['Order', 'Sr.', 'Balloon', 'Parameter', 'Nominal', 'Tolerance', 'Inst.'];
   for (let k = 0; k < report.obsColCount; k++) cols.push(`Obs ${ k + 1 }`);
   cols.push('Remark', 'Max', 'Min');
 
@@ -499,8 +555,43 @@ function renderPreviewTable(bundle) {
   previewThead.appendChild(headTr);
 
   previewTbody.innerHTML = '';
-  for (const r of report.rows) {
+  let dragSourceIdx = null;
+  for (let rowIdx = 0; rowIdx < report.rows.length; rowIdx++) {
+    const r = report.rows[rowIdx];
     const tr = document.createElement('tr');
+    tr.draggable = true;
+    tr.dataset.rowIdx = String(rowIdx);
+
+    tr.addEventListener('dragstart', (e) => {
+      dragSourceIdx = rowIdx;
+      tr.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(rowIdx));
+      }
+    });
+    tr.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      if (dragSourceIdx !== null && dragSourceIdx !== rowIdx) {
+        tr.classList.add('is-drag-over');
+      }
+    });
+    tr.addEventListener('dragleave', () => {
+      tr.classList.remove('is-drag-over');
+    });
+    tr.addEventListener('drop', (e) => {
+      e.preventDefault();
+      tr.classList.remove('is-drag-over');
+      if (dragSourceIdx !== null && dragSourceIdx !== rowIdx) {
+        reorderBundleRow(bundle, dragSourceIdx, rowIdx, report.rows.length);
+      }
+      dragSourceIdx = null;
+    });
+    tr.addEventListener('dragend', () => {
+      tr.classList.remove('is-dragging');
+      dragSourceIdx = null;
+    });
     const specNum = cleanNumber(r.spec);
     const { maxValue, minValue } = buildMinMaxFormulas(1, specNum, r.tolParsed, r.isDeviationRow);
     const hasNumLimits = maxValue !== null && minValue !== null && !r.isAttributeRow;
@@ -519,18 +610,89 @@ function renderPreviewTable(bundle) {
       return td;
     };
 
+    const orderTd = document.createElement('td');
+    orderTd.className = 'row-order-cell';
+    const dragHandle = document.createElement('span');
+    dragHandle.className = 'row-drag-handle';
+    dragHandle.textContent = '⋮⋮';
+    dragHandle.title = 'Drag row to reorder';
+    orderTd.appendChild(dragHandle);
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'btn btn-compact row-move-btn';
+    upBtn.textContent = '↑';
+    upBtn.title = 'Move row up';
+    upBtn.disabled = rowIdx === 0;
+    upBtn.addEventListener('click', () => moveBundleRow(bundle, rowIdx, -1, report.rows.length));
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'btn btn-compact row-move-btn';
+    downBtn.textContent = '↓';
+    downBtn.title = 'Move row down';
+    downBtn.disabled = rowIdx === report.rows.length - 1;
+    downBtn.addEventListener('click', () => moveBundleRow(bundle, rowIdx, 1, report.rows.length));
+
+    orderTd.appendChild(upBtn);
+    orderTd.appendChild(downBtn);
+    tr.appendChild(orderTd);
+
+    const origIdx = r._origIdx !== undefined ? r._origIdx : rowIdx;
+    const makeEditable = (td, field, obsIdx = null) => {
+      td.contentEditable = 'true';
+      td.classList.add('editable-cell');
+      td.title = 'Click to edit';
+      td.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          td.blur();
+        }
+      });
+      td.addEventListener('blur', () => {
+        const raw = td.textContent.trim();
+        const prev =
+          obsIdx !== null
+            ? formatNum3(r.values[obsIdx])
+            : field === 'spec'
+              ? formatNum3(r.spec)
+              : field === 'tolerance'
+                ? String(r.tolDisplay ?? '')
+                : String(r[field] ?? '');
+        if (raw === prev.trim()) return;
+        if (!bundle.rowEdits) bundle.rowEdits = {};
+        if (!bundle.rowEdits[origIdx]) bundle.rowEdits[origIdx] = {};
+        if (obsIdx !== null) {
+          const vals = Array.isArray(bundle.rowEdits[origIdx].values)
+            ? [...bundle.rowEdits[origIdx].values]
+            : [...r.values];
+          const num = cleanNumber(raw);
+          vals[obsIdx] = num !== null && raw !== '' ? num : raw;
+          bundle.rowEdits[origIdx].values = vals;
+        } else if (field === 'spec') {
+          const num = cleanNumber(raw);
+          bundle.rowEdits[origIdx].spec = num !== null && raw !== '' ? num : raw;
+        } else {
+          bundle.rowEdits[origIdx][field] = raw;
+        }
+        renderPreviewTable(bundle);
+        renderBundlesTable();
+        persistWorkspace();
+      });
+    };
+
     addCell(r.srNo, 'num-cell');
-    addCell(r.balloonNo, 'code-cell');
-    addCell(r.parameter);
-    addCell(formatNum3(r.spec), 'num-cell');
-    addCell(r.tolDisplay, 'code-cell');
-    addCell(r.instrument);
+    makeEditable(addCell(r.balloonNo, 'code-cell'), 'balloonNo');
+    makeEditable(addCell(r.parameter), 'parameter');
+    makeEditable(addCell(formatNum3(r.spec), 'num-cell'), 'spec');
+    makeEditable(addCell(r.tolDisplay, 'code-cell'), 'tolerance');
+    makeEditable(addCell(r.instrument), 'instrument');
 
     let allPass = true;
     let anyVal = false;
     for (let k = 0; k < report.obsColCount; k++) {
       const v = r.values[k];
       const td = addCell(formatNum3(v), 'num-cell');
+      makeEditable(td, 'values', k);
       if (v !== '' && v !== null && v !== undefined) {
         anyVal = true;
         const ok = hasNumLimits
@@ -688,18 +850,288 @@ downloadSeparateZipBtn.addEventListener('click', async () => {
 clearAllBtn.addEventListener('click', () => {
   for (const img of state.templateImages) URL.revokeObjectURL(img.url);
   for (const pdf of state.uploadedPdfs) URL.revokeObjectURL(pdf.url);
+  if (state.diagramImage) URL.revokeObjectURL(state.diagramImage.url);
   state.parsedPdfs = [];
   state.uploadedPdfs = [];
   state.selectedPdfName = '';
   state.templateSheets = [];
   state.templateImages = [];
+  state.diagramImage = null;
   state.templateFileNames = [];
   state.bundles = [];
   state.selectedBundleKey = '';
+  renderDiagramReference();
   showError('');
   recomputeBundlesAndRender();
+  clearWorkspace();
   announce('Cleared all loaded files.');
 });
+
+function updateNavBadges() {
+  if (state.templateImages.length > 0) {
+    navImagesBadge.textContent = String(state.templateImages.length);
+    navImagesBadge.hidden = false;
+  } else {
+    navImagesBadge.hidden = true;
+  }
+  if (state.uploadedPdfs.length > 0) {
+    navPdfsBadge.textContent = String(state.uploadedPdfs.length);
+    navPdfsBadge.hidden = false;
+  } else {
+    navPdfsBadge.hidden = true;
+  }
+  if (state.historyBatches.length > 0) {
+    navHistoryBadge.textContent = String(state.historyBatches.length);
+    navHistoryBadge.hidden = false;
+  } else {
+    navHistoryBadge.hidden = true;
+  }
+}
+
+function setActiveTab(tab) {
+  state.activeTab = tab;
+  for (const btn of appNav.querySelectorAll('.nav-tab')) {
+    btn.classList.toggle('is-active', btn.dataset.tab === tab);
+  }
+  applyActiveTabVisibility();
+}
+
+function applyActiveTabVisibility() {
+  const tab = state.activeTab;
+  const hasBundles = state.bundles.length > 0;
+
+  introRow.hidden = tab !== 'upload';
+  uploadGrid.hidden = tab !== 'upload';
+  emptyState.hidden = tab !== 'upload' || hasBundles;
+
+  resultsSection.hidden = !(hasBundles && (tab === 'upload' || tab === 'preview'));
+  if (hasBundles) {
+    const showBundles = tab === 'upload';
+    const showPreview = tab === 'preview';
+    multiBundlePrompt.hidden = !showBundles || state.bundles.length <= 1;
+    singleBundleBar.hidden = !showBundles || state.bundles.length !== 1;
+    if (bundlesLedgerHeader) bundlesLedgerHeader.hidden = !showBundles;
+    if (bundlesTableWrap) bundlesTableWrap.hidden = !showBundles;
+    if (previewHeader) previewHeader.hidden = !showPreview;
+    if (previewTableWrap) previewTableWrap.hidden = !showPreview;
+  }
+
+  excelImagesSection.hidden = tab !== 'images' || state.templateImages.length === 0;
+  pdfViewerSection.hidden = tab !== 'pdfs' || state.uploadedPdfs.length === 0;
+  historySection.hidden = tab !== 'history';
+}
+
+appNav.addEventListener('click', (e) => {
+  const btn = e.target.closest('.nav-tab');
+  if (!btn || !btn.dataset.tab) return;
+  setActiveTab(btn.dataset.tab);
+});
+
+function moveBundleRow(bundle, index, delta, totalRows) {
+  const target = index + delta;
+  if (target < 0 || target >= totalRows) return;
+  if (!Array.isArray(bundle.rowOrder) || bundle.rowOrder.length !== totalRows) {
+    bundle.rowOrder = Array.from({ length: totalRows }, (_, i) => i);
+  }
+  const tmp = bundle.rowOrder[index];
+  bundle.rowOrder[index] = bundle.rowOrder[target];
+  bundle.rowOrder[target] = tmp;
+  renderPreviewTable(bundle);
+  persistWorkspace();
+}
+
+function reorderBundleRow(bundle, fromIdx, toIdx, totalRows) {
+  if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= totalRows || toIdx >= totalRows) {
+    return;
+  }
+  if (!Array.isArray(bundle.rowOrder) || bundle.rowOrder.length !== totalRows) {
+    bundle.rowOrder = Array.from({ length: totalRows }, (_, i) => i);
+  }
+  const [moved] = bundle.rowOrder.splice(fromIdx, 1);
+  bundle.rowOrder.splice(toIdx, 0, moved);
+  renderPreviewTable(bundle);
+  persistWorkspace();
+}
+
+resetRowOrderBtn.addEventListener('click', () => {
+  const current = state.bundles.find((b) => b.partKey === state.selectedBundleKey) || state.bundles[0];
+  if (!current) return;
+  delete current.rowOrder;
+  renderPreviewTable(current);
+  announce('Reset row order to default.');
+});
+
+diagramImageInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  if (state.diagramImage) URL.revokeObjectURL(state.diagramImage.url);
+  state.diagramImage = {
+    name: file.name,
+    blob: file,
+    url: URL.createObjectURL(file),
+    rotation: 0,
+    zoom: 1,
+    panX: 0,
+    panY: 0
+  };
+  diagramImageInput.value = '';
+  renderDiagramReference();
+  persistWorkspace();
+  announce(`Loaded diagram image ${ file.name }.`);
+});
+
+diagramRotateBtn.addEventListener('click', () => {
+  if (!state.diagramImage) return;
+  state.diagramImage.rotation = (state.diagramImage.rotation + 90) % 360;
+  renderDiagramReference();
+});
+
+diagramZoomInBtn.addEventListener('click', () => {
+  if (!state.diagramImage) return;
+  state.diagramImage.zoom = Math.min(3, +(state.diagramImage.zoom + 0.25).toFixed(2));
+  renderDiagramReference();
+});
+
+diagramZoomOutBtn.addEventListener('click', () => {
+  if (!state.diagramImage) return;
+  state.diagramImage.zoom = Math.max(0.5, +(state.diagramImage.zoom - 0.25).toFixed(2));
+  if (state.diagramImage.zoom <= 1) {
+    state.diagramImage.panX = 0;
+    state.diagramImage.panY = 0;
+  }
+  renderDiagramReference();
+});
+
+// Pan inside the zoomed image by dragging #diagram-ref-body
+let isPanningDiagram = false;
+let panStartX = 0;
+let panStartY = 0;
+
+diagramRefBody.addEventListener('mousedown', (e) => {
+  if (!state.diagramImage) return;
+  e.preventDefault();
+  isPanningDiagram = true;
+  panStartX = e.clientX - (state.diagramImage.panX || 0);
+  panStartY = e.clientY - (state.diagramImage.panY || 0);
+  diagramRefBody.classList.add('is-panning');
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!isPanningDiagram || !state.diagramImage) return;
+  state.diagramImage.panX = e.clientX - panStartX;
+  state.diagramImage.panY = e.clientY - panStartY;
+  renderDiagramReference();
+});
+
+window.addEventListener('mouseup', () => {
+  if (isPanningDiagram) {
+    isPanningDiagram = false;
+    diagramRefBody.classList.remove('is-panning');
+  }
+});
+
+// Trackpad two-finger pinch-to-zoom (fires wheel event with ctrlKey: true)
+diagramRefBody.addEventListener(
+  'wheel',
+  (e) => {
+    if (!state.diagramImage) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const step = -e.deltaY * 0.01;
+      const nextZoom = Math.min(4, Math.max(0.5, +(state.diagramImage.zoom + step).toFixed(2)));
+      state.diagramImage.zoom = nextZoom;
+      if (nextZoom <= 1) {
+        state.diagramImage.panX = 0;
+        state.diagramImage.panY = 0;
+      }
+      renderDiagramReference();
+    }
+  },
+  { passive: false }
+);
+
+diagramDockLeftBtn.addEventListener('click', () => {
+  diagramRefPanel.style.left = '16px';
+  diagramRefPanel.style.right = 'auto';
+  diagramRefPanel.style.top = '96px';
+});
+
+diagramDockRightBtn.addEventListener('click', () => {
+  diagramRefPanel.style.left = 'auto';
+  diagramRefPanel.style.right = '16px';
+  diagramRefPanel.style.top = '96px';
+});
+
+// Drag floating diagram window by its header
+let isDraggingDiagram = false;
+let dragOffsetX = 0;
+let dragOffsetY = 0;
+
+diagramDragHeader.addEventListener('mousedown', (e) => {
+  if (e.target.closest('button')) return;
+  isDraggingDiagram = true;
+  const rect = diagramRefPanel.getBoundingClientRect();
+  dragOffsetX = e.clientX - rect.left;
+  dragOffsetY = e.clientY - rect.top;
+  diagramRefPanel.style.right = 'auto';
+  diagramRefPanel.style.left = `${ rect.left }px`;
+  diagramRefPanel.style.top = `${ rect.top }px`;
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!isDraggingDiagram) return;
+  const maxX = Math.max(0, window.innerWidth - 120);
+  const maxY = Math.max(0, window.innerHeight - 60);
+  const nextX = Math.min(maxX, Math.max(0, e.clientX - dragOffsetX));
+  const nextY = Math.min(maxY, Math.max(0, e.clientY - dragOffsetY));
+  diagramRefPanel.style.left = `${ nextX }px`;
+  diagramRefPanel.style.top = `${ nextY }px`;
+});
+
+window.addEventListener('mouseup', () => {
+  isDraggingDiagram = false;
+});
+
+diagramZoomBtn.addEventListener('click', () => {
+  if (!state.diagramImage) return;
+  lightboxTitle.textContent = state.diagramImage.name;
+  lightboxImg.src = state.diagramImage.url;
+  lightboxImg.alt = state.diagramImage.name;
+  lightboxImg.style.transform = `rotate(${ state.diagramImage.rotation }deg)`;
+  imageLightbox.showModal();
+});
+
+diagramMinBtn.addEventListener('click', () => {
+  if (!state.diagramImage) return;
+  state.diagramImage.minimized = !state.diagramImage.minimized;
+  renderDiagramReference();
+});
+
+diagramClearBtn.addEventListener('click', () => {
+  if (state.diagramImage) URL.revokeObjectURL(state.diagramImage.url);
+  state.diagramImage = null;
+  renderDiagramReference();
+});
+
+function renderDiagramReference() {
+  if (!state.diagramImage) {
+    diagramRefPanel.hidden = true;
+    diagramRefImg.src = '';
+    diagramRefImg.style.transform = '';
+    return;
+  }
+  diagramRefPanel.hidden = false;
+  const isMin = Boolean(state.diagramImage.minimized);
+  diagramRefPanel.classList.toggle('is-minimized', isMin);
+  diagramMinBtn.textContent = isMin ? '▢' : '_';
+  diagramMinBtn.title = isMin ? 'Restore window' : 'Minimize window';
+  diagramRefName.textContent = `Diagram: ${ state.diagramImage.name }`;
+  diagramRefImg.src = state.diagramImage.url;
+  diagramZoomLabel.textContent = `${ Math.round(state.diagramImage.zoom * 100) }%`;
+  const panX = state.diagramImage.panX || 0;
+  const panY = state.diagramImage.panY || 0;
+  diagramRefImg.style.transform = `translate(${ panX }px, ${ panY }px) scale(${ state.diagramImage.zoom }) rotate(${ state.diagramImage.rotation }deg)`;
+}
 
 function renderExcelImages() {
   if (state.templateImages.length === 0) {
@@ -817,6 +1249,242 @@ function renderPdfViewer() {
     }
   }
 }
+
+// Persist & Restore Workspace in IndexedDB (localhost)
+function persistWorkspace() {
+  const bundleCustomizations = {};
+  for (const b of state.bundles) {
+    if (b.rowOrder || b.rowEdits) {
+      bundleCustomizations[b.partKey] = {
+        rowOrder: b.rowOrder || null,
+        rowEdits: b.rowEdits || null
+      };
+    }
+  }
+  saveWorkspace({
+    parsedPdfs: state.parsedPdfs,
+    uploadedPdfs: state.uploadedPdfs.map(({ fileName, blob, partNumber, pieceNumber, isCmm }) => ({
+      fileName,
+      blob,
+      partNumber,
+      pieceNumber,
+      isCmm
+    })),
+    templateSheets: state.templateSheets,
+    templateFileNames: state.templateFileNames,
+    templateImages: state.templateImages.map(({ sourceFile, name, mimeType, blob }) => ({
+      sourceFile,
+      name,
+      mimeType,
+      blob
+    })),
+    diagramImage: state.diagramImage
+      ? {
+          name: state.diagramImage.name,
+          blob: state.diagramImage.blob,
+          rotation: state.diagramImage.rotation,
+          zoom: state.diagramImage.zoom
+        }
+      : null,
+    bundleCustomizations,
+    selectedBundleKey: state.selectedBundleKey,
+    selectedPdfName: state.selectedPdfName,
+    activeTab: state.activeTab
+  });
+}
+
+async function recordHistoryBatch(label) {
+  const bundleCustomizations = {};
+  for (const b of state.bundles) {
+    if (b.rowOrder || b.rowEdits) {
+      bundleCustomizations[b.partKey] = {
+        rowOrder: b.rowOrder || null,
+        rowEdits: b.rowEdits || null
+      };
+    }
+  }
+  const batch = {
+    id: `batch-${ Date.now() }-${ Math.random().toString(36).slice(2, 7) }`,
+    timestamp: Date.now(),
+    label: label || 'Upload Batch',
+    pdfCount: state.uploadedPdfs.length,
+    xlsxCount: state.templateFileNames.length,
+    imageCount: state.templateImages.length + (state.diagramImage ? 1 : 0),
+    snapshot: {
+      parsedPdfs: state.parsedPdfs,
+      uploadedPdfs: state.uploadedPdfs.map(({ fileName, blob, partNumber, pieceNumber, isCmm }) => ({
+        fileName,
+        blob,
+        partNumber,
+        pieceNumber,
+        isCmm
+      })),
+      templateSheets: state.templateSheets,
+      templateFileNames: state.templateFileNames,
+      templateImages: state.templateImages.map(({ sourceFile, name, mimeType, blob }) => ({
+        sourceFile,
+        name,
+        mimeType,
+        blob
+      })),
+      diagramImage: state.diagramImage
+        ? {
+            name: state.diagramImage.name,
+            blob: state.diagramImage.blob,
+            rotation: state.diagramImage.rotation,
+            zoom: state.diagramImage.zoom
+          }
+        : null,
+      bundleCustomizations
+    }
+  };
+  await addHistoryBatch(batch);
+  state.historyBatches = await loadHistoryBatches();
+  renderHistoryList();
+  updateNavBadges();
+}
+
+function renderHistoryList() {
+  historyCount.textContent = `${ state.historyBatches.length } ${
+    state.historyBatches.length === 1 ? 'batch' : 'batches'
+  }`;
+  historyList.innerHTML = '';
+
+  if (state.historyBatches.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'preview-note';
+    empty.textContent = 'No upload batches recorded yet. Upload PDFs, Excel templates, or images to build your history.';
+    historyList.appendChild(empty);
+    return;
+  }
+
+  for (const batch of state.historyBatches) {
+    const card = document.createElement('div');
+    card.className = 'history-card';
+
+    const info = document.createElement('div');
+    info.className = 'history-info';
+
+    const title = document.createElement('div');
+    title.className = 'history-title';
+    title.textContent = batch.label;
+
+    const meta = document.createElement('div');
+    meta.className = 'history-meta num';
+    const dt = new Date(batch.timestamp).toLocaleString();
+    meta.textContent = `${ dt } · ${ batch.pdfCount } PDFs · ${ batch.xlsxCount } Excel · ${ batch.imageCount } Images`;
+
+    info.appendChild(title);
+    info.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'history-actions';
+
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.className = 'btn btn-compact btn-primary';
+    loadBtn.textContent = 'Load batch';
+    loadBtn.addEventListener('click', () => {
+      applySnapshotToState(batch.snapshot);
+      persistWorkspace();
+      setActiveTab('preview');
+      announce(`Loaded batch ${ batch.label }.`);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-compact';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', async () => {
+      await deleteHistoryBatch(batch.id);
+      state.historyBatches = await loadHistoryBatches();
+      renderHistoryList();
+      updateNavBadges();
+    });
+
+    actions.appendChild(loadBtn);
+    actions.appendChild(delBtn);
+    card.appendChild(info);
+    card.appendChild(actions);
+    historyList.appendChild(card);
+  }
+}
+
+function applySnapshotToState(saved) {
+  for (const img of state.templateImages) URL.revokeObjectURL(img.url);
+  for (const pdf of state.uploadedPdfs) URL.revokeObjectURL(pdf.url);
+  if (state.diagramImage) URL.revokeObjectURL(state.diagramImage.url);
+
+  state.parsedPdfs = Array.isArray(saved.parsedPdfs) ? saved.parsedPdfs : [];
+  state.templateSheets = Array.isArray(saved.templateSheets) ? saved.templateSheets : [];
+  state.templateFileNames = Array.isArray(saved.templateFileNames) ? saved.templateFileNames : [];
+  state.selectedBundleKey = saved.selectedBundleKey || '';
+  state.selectedPdfName = saved.selectedPdfName || '';
+
+  state.uploadedPdfs = (saved.uploadedPdfs || [])
+    .filter((p) => p.blob)
+    .map((p) => ({
+      ...p,
+      url: URL.createObjectURL(p.blob)
+    }));
+
+  state.templateImages = (saved.templateImages || [])
+    .filter((img) => img.blob)
+    .map((img) => ({
+      ...img,
+      url: URL.createObjectURL(img.blob)
+    }));
+
+  if (saved.diagramImage && saved.diagramImage.blob) {
+    state.diagramImage = {
+      name: saved.diagramImage.name,
+      blob: saved.diagramImage.blob,
+      url: URL.createObjectURL(saved.diagramImage.blob),
+      rotation: saved.diagramImage.rotation || 0,
+      zoom: saved.diagramImage.zoom || 1,
+      panX: 0,
+      panY: 0,
+      minimized: false
+    };
+  } else {
+    state.diagramImage = null;
+  }
+
+  recomputeBundlesAndRender();
+
+  if (saved.bundleCustomizations) {
+    for (const b of state.bundles) {
+      const cust = saved.bundleCustomizations[b.partKey];
+      if (cust) {
+        if (cust.rowOrder) b.rowOrder = cust.rowOrder;
+        if (cust.rowEdits) b.rowEdits = cust.rowEdits;
+      }
+    }
+    if (state.bundles.length > 0) {
+      renderBundlesTable();
+      renderBundleSelectorAndPreview();
+    }
+  }
+
+  renderDiagramReference();
+}
+
+async function restoreWorkspace() {
+  state.historyBatches = await loadHistoryBatches();
+  renderHistoryList();
+
+  const saved = await loadWorkspace();
+  if (!saved) {
+    updateNavBadges();
+    return;
+  }
+
+  state.activeTab = saved.activeTab || 'upload';
+  applySnapshotToState(saved);
+  setActiveTab(state.activeTab);
+}
+
+restoreWorkspace();
 
 // PWA Service Worker & Install Prompt for Phone / Desktop Home Screen
 if ('serviceWorker' in navigator) {

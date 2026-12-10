@@ -37,6 +37,26 @@
       </div>
     </header>
 
+    <nav class="app-nav" id="app-nav" aria-label="Workspace sections">
+      <div class="container app-nav-inner">
+        <button type="button" class="nav-tab is-active" data-tab="upload">
+          Upload &amp; Bundles
+        </button>
+        <button type="button" class="nav-tab" data-tab="preview">
+          Preview &amp; Edit
+        </button>
+        <button type="button" class="nav-tab" data-tab="images">
+          Excel Images <span class="nav-badge num" id="nav-images-badge" hidden>0</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="pdfs">
+          PDF Viewer <span class="nav-badge num" id="nav-pdfs-badge" hidden>0</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="history">
+          History <span class="nav-badge num" id="nav-history-badge" hidden>0</span>
+        </button>
+      </div>
+    </nav>
+
     <main class="container workspace" id="app-main">
       <section class="intro-row" aria-labelledby="page-heading">
         <div>
@@ -212,8 +232,40 @@
             <p class="preview-note" id="preview-sub"></p>
           </div>
           <div class="preview-controls">
+            <label class="btn btn-compact file-trigger" for="diagram-image-input">
+              Upload diagram image
+            </label>
+            <input
+              id="diagram-image-input"
+              type="file"
+              accept="image/*"
+              class="visually-hidden"
+            />
+            <button type="button" id="reset-row-order-btn" class="btn btn-compact" hidden>
+              Reset row order
+            </button>
             <label for="bundle-select" class="select-label">Inspect part:</label>
             <select id="bundle-select" class="part-select"></select>
+          </div>
+        </div>
+
+        <div id="diagram-reference-panel" class="diagram-ref-panel floating-diagram" hidden>
+          <div class="diagram-ref-header" id="diagram-drag-header" title="Drag to move window">
+            <span id="diagram-ref-name" class="num">Diagram reference</span>
+            <div class="diagram-ref-actions">
+              <button type="button" id="diagram-dock-left-btn" class="btn btn-compact" title="Snap to left">◧</button>
+              <button type="button" id="diagram-dock-right-btn" class="btn btn-compact" title="Snap to right">◨</button>
+              <button type="button" id="diagram-zoom-out-btn" class="btn btn-compact" title="Zoom out">−</button>
+              <span id="diagram-zoom-label" class="num diagram-zoom-label">100%</span>
+              <button type="button" id="diagram-zoom-in-btn" class="btn btn-compact" title="Zoom in">+</button>
+              <button type="button" id="diagram-rotate-btn" class="btn btn-compact">Rotate 90°</button>
+              <button type="button" id="diagram-zoom-btn" class="btn btn-compact">Full</button>
+              <button type="button" id="diagram-min-btn" class="btn btn-compact" title="Minimize / Restore">_</button>
+              <button type="button" id="diagram-clear-btn" class="btn btn-compact">✕</button>
+            </div>
+          </div>
+          <div class="diagram-ref-body" id="diagram-ref-body">
+            <img id="diagram-ref-img" src="" alt="Uploaded part diagram reference" />
           </div>
         </div>
 
@@ -264,6 +316,17 @@
             <iframe id="pdf-viewer-frame" class="pdf-viewer-frame" title="Uploaded PDF preview"></iframe>
           </div>
         </div>
+      </section>
+
+      <section id="history-section" class="media-section" hidden>
+        <div class="ledger-header">
+          <div>
+            <h2>Upload &amp; work history</h2>
+            <p class="preview-note">Each batch upload of PDFs, Excel templates, and diagram images is saved separately in your browser.</p>
+          </div>
+          <span class="ledger-meta num" id="history-count"></span>
+        </div>
+        <div id="history-list" class="history-list"></div>
       </section>
     </main>
 

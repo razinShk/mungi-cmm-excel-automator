@@ -208,7 +208,7 @@ export function buildReportRowsForBundle(bundle) {
         preparedBy: templateSheet.header.preparedBy || '',
         verifiedBy: templateSheet.header.verifiedBy || ''
       },
-      rows: unified,
+      rows: applyRowCustomizations(unified, bundle),
       mergeGroups
     };
   }
@@ -337,9 +337,39 @@ export function buildReportRowsForBundle(bundle) {
       preparedBy: bundle.inspector || '',
       verifiedBy: ''
     },
-    rows: unified,
+    rows: applyRowCustomizations(unified, bundle),
     mergeGroups
   };
+}
+
+function applyRowCustomizations(rows, bundle) {
+  const rowEdits = bundle?.rowEdits || {};
+  const editedRows = rows.map((row, idx) => {
+    const edit = rowEdits[idx];
+    if (!edit) return { ...row, _origIdx: idx };
+    const next = { ...row, _origIdx: idx };
+    if (edit.balloonNo !== undefined) next.balloonNo = edit.balloonNo;
+    if (edit.parameter !== undefined) next.parameter = edit.parameter;
+    if (edit.spec !== undefined) next.spec = edit.spec;
+    if (edit.tolerance !== undefined) {
+      next.tolerance = edit.tolerance;
+      next.tolParsed = parseTolerance(edit.tolerance);
+    }
+    if (edit.instrument !== undefined) next.instrument = edit.instrument;
+    if (Array.isArray(edit.values)) {
+      next.values = edit.values;
+    }
+    return next;
+  });
+
+  const rowOrder = bundle?.rowOrder;
+  if (!Array.isArray(rowOrder) || rowOrder.length !== editedRows.length) {
+    return editedRows;
+  }
+  return rowOrder.map((origIdx, newIdx) => ({
+    ...editedRows[origIdx],
+    srNo: newIdx + 1
+  }));
 }
 
 /**

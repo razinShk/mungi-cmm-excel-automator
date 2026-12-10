@@ -654,3 +654,255 @@ progress::-moz-progress-bar {
   border: none;
   background: #fff;
 }
+
+/* Diagram Reference Panel & Row Reordering */
+.diagram-ref-panel {
+  margin-bottom: var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-paper-2);
+  overflow: hidden;
+}
+
+.diagram-ref-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-paper);
+  font-size: 0.85rem;
+}
+
+.diagram-ref-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.diagram-ref-body {
+  padding: var(--space-sm);
+  background: #fff;
+  display: flex;
+  justify-content: center;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.diagram-ref-body img {
+  max-width: 100%;
+  max-height: 330px;
+  object-fit: contain;
+  transition: transform 0.2s ease;
+}
+
+.row-drag-handle {
+  cursor: grab;
+  color: var(--color-ink-2);
+  font-size: 0.9rem;
+  user-select: none;
+  padding-inline: 2px;
+}
+
+.row-drag-handle:active {
+  cursor: grabbing;
+}
+
+tr.is-dragging {
+  opacity: 0.45;
+}
+
+tr.is-drag-over {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+  background: var(--color-paper-3);
+}
+
+/* App Navigation Tabs */
+.app-nav {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--color-paper);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.app-nav-inner {
+  display: flex;
+  gap: var(--space-xs);
+  overflow-x: auto;
+  padding-block: var(--space-xs);
+}
+
+.nav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-ink-2);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nav-tab:hover {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+
+.nav-tab.is-active {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 5px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+
+.nav-tab.is-active .nav-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--color-paper);
+}
+
+/* Floating, Resizable, Draggable Diagram Window */
+.floating-diagram {
+  position: fixed;
+  top: 96px;
+  right: 16px;
+  z-index: 50;
+  width: min(460px, 92vw);
+  height: 360px;
+  min-width: 280px;
+  min-height: 200px;
+  max-width: 95vw;
+  max-height: 85vh;
+  resize: both;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+}
+
+.floating-diagram[hidden] {
+  display: none;
+}
+
+.floating-diagram .diagram-ref-header {
+  cursor: move;
+  user-select: none;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.floating-diagram .diagram-ref-body {
+  flex: 1;
+  max-height: none;
+  overflow: hidden;
+  align-items: center;
+  cursor: grab;
+  user-select: none;
+}
+
+.floating-diagram .diagram-ref-body.is-panning {
+  cursor: grabbing;
+}
+
+.floating-diagram .diagram-ref-body img {
+  max-height: none;
+  transform-origin: center center;
+  pointer-events: none;
+}
+
+.diagram-zoom-label {
+  font-size: 0.78rem;
+  color: var(--color-ink-2);
+  min-width: 38px;
+  text-align: center;
+}
+
+/* Inline Editable Cells */
+.editable-cell {
+  cursor: text;
+  transition: background-color 0.12s ease;
+}
+
+.editable-cell:hover {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.editable-cell:focus {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+  background: #fff;
+}
+
+.floating-diagram.is-minimized {
+  height: auto !important;
+  min-height: 0;
+  resize: none;
+}
+
+.floating-diagram.is-minimized .diagram-ref-body {
+  display: none;
+}
+
+/* History Batch Cards */
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.history-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-paper-2);
+  flex-wrap: wrap;
+}
+
+.history-title {
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.history-meta {
+  font-size: 0.8rem;
+  color: var(--color-ink-2);
+  margin-top: 2px;
+}
+
+.history-actions {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.row-order-cell {
+  white-space: nowrap;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.row-move-btn {
+  padding: 2px 7px;
+  min-width: 26px;
+  line-height: 1.2;
+}
