@@ -30,7 +30,10 @@ export async function analyzeDrawingImage(blob) {
   if (!res.ok) {
     throw new Error(data.error || `Edge Function error (${res.status})`);
   }
-  return Array.isArray(data.items) ? data.items : [];
+  return {
+    header: data.header && typeof data.header === 'object' ? data.header : {},
+    items: Array.isArray(data.items) ? data.items : []
+  };
 }
 
 function normalizeNominalKey(val) {
@@ -67,11 +70,11 @@ function inferInstrument(item) {
 }
 
 function inferParameter(item) {
-  if (item.parameter) return item.parameter;
   const t = String(item.type || '').toLowerCase();
   if (t === 'material') return 'MATERIAL';
   if (t === 'thickness') return 'SIZE AND THICKNESS';
   if (t === 'weight') return 'WEIGHT';
+  if (item.parameter) return item.parameter;
   if (t === 'diameter') return 'Diameter';
   if (t === 'tapping') return 'Hole Tapping';
   if (t === 'position') return 'Position';
@@ -80,9 +83,17 @@ function inferParameter(item) {
 
 function buildExtraDrawingRow(item, obsColCount) {
   const t = String(item.type || '').toLowerCase();
-  const tolStr = item.tolerance || (t === 'weight' ? 'kg' : 'NA');
+  const tolStr = t === 'weight' ? 'kg' : item.tolerance || 'NA';
   const isAttr = t === 'material' || t === 'tapping' || t === 'weight';
   const specNum = cleanNumber(item.nominal);
+  const specialChar =
+    item.specialChar && item.specialChar !== 'NA'
+      ? item.specialChar
+      : t === 'material'
+        ? '<LGK-YC01>'
+        : t === 'thickness'
+          ? '<LGK-YC02>'
+          : 'NA';
   return {
     srNo: 0,
     balloonNo: String(item.balloon),
@@ -92,7 +103,7 @@ function buildExtraDrawingRow(item, obsColCount) {
     tolParsed: parseTolerance(tolStr),
     isDeviationRow: false,
     isAttributeRow: isAttr,
-    specialChar: t === 'material' ? '<LGK-YC01>' : t === 'thickness' ? '<LGK-YC02>' : 'NA',
+    specialChar,
     instrument: inferInstrument(item),
     values: Array.from({ length: obsColCount }, () => (t === 'material' || t === 'tapping' ? 'OK' : ''))
   };
@@ -142,10 +153,11 @@ export function matchAndSortRowsByDrawing(bundle, reportRows, drawingItems, obsC
     }
   }
 
-  // Prefer circle 3 / datum circle C over datum circle B when matching GD&T position balloons
+  // Prefer circle 3 first, then datum circle C, then others when matching GD&T position balloons
   const orderedTriplets = [
-    ...triplets.filter((t) => /circle\s*3|circle\s*c/i.test(t.label)),
-    ...triplets.filter((t) => !/circle\s*3|circle\s*c/i.test(t.label))
+    ...triplets.filter((t) => /circle\s*3\b/i.test(t.label)),
+    ...triplets.filter((t) => /circle\s*c\b/i.test(t.label)),
+    ...triplets.filter((t) => !/circle\s*3\b|circle\s*c\b/i.test(t.label))
   ];
 
   const surfaceEntries = baseRows.filter((e) => isSurfaceRow(e.row));
@@ -189,20 +201,22 @@ export function matchAndSortRowsByDrawing(bundle, reportRows, drawingItems, obsC
       return exact[0];
     }
 
-    // 2. Fuzzy numeric match within ±0.05 (e.g. 8.001 in CMM PDF vs 8 in drawing)
+    // 2. Fuzzy numeric match within ±0.05, then ±0.35 fallback (e.g. 8.001 vs 8, 19.564 vs 19.5, 45.273 vs 45)
     if (targetNum !== null) {
-      let best = null;
-      let bestDiff = Infinity;
-      for (const e of candidates) {
-        const sNum = cleanNumber(e.row.spec);
-        if (sNum === null) continue;
-        const diff = Math.abs(sNum - targetNum);
-        if (diff <= 0.05 && diff < bestDiff) {
-          bestDiff = diff;
-          best = e;
+      for (const maxDiff of [0.05, 0.35]) {
+        let best = null;
+        let bestDiff = Infinity;
+        for (const e of candidates) {
+          const sNum = cleanNumber(e.row.spec);
+          if (sNum === null) continue;
+          const diff = Math.abs(sNum - targetNum);
+          if (diff <= maxDiff && diff < bestDiff) {
+            bestDiff = diff;
+            best = e;
+          }
         }
+        if (best) return best;
       }
-      if (best) return best;
     }
     return null;
   };
@@ -299,22 +313,24 @@ export function matchAndSortRowsByDrawing(bundle, reportRows, drawingItems, obsC
     }
   }
 
-  // Remaining unmatched non-surface/non-trim rows (e.g. extra CMM circles)
+  // Remaining unmatched 2D dimensions (e.g. a dimension whose balloon AI missed) get sequential balloons right after maxBalloon
+  let nextBal = maxBalloon + 1;
   for (const e of baseRows) {
-    if (usedOrig.has(e.origIdx) || surfaceOrTrimSet.has(e.origIdx)) continue;
+    if (usedOrig.has(e.origIdx) || surfaceOrTrimSet.has(e.origIdx) || tripletIndices.has(e.origIdx)) continue;
     usedOrig.add(e.origIdx);
+    const bal = String(nextBal++);
+    nextRowEdits[e.origIdx] = { balloonNo: bal };
     orderedEntries.push({
       origIdx: e.origIdx,
       oldPos: e.oldPos,
-      balloon: e.row.balloonNo || '—',
+      balloon: bal,
       parameter: e.row.parameter,
       nominal: e.row.spec,
-      status: 'Unmatched'
+      status: 'Auto-numbered'
     });
   }
 
   // Append SURFACES block with next sequential balloon
-  let nextBal = maxBalloon + 1;
   if (surfaceEntries.length > 0) {
     surfaceEntries.forEach((e, idx) => {
       usedOrig.add(e.origIdx);
@@ -347,7 +363,39 @@ export function matchAndSortRowsByDrawing(bundle, reportRows, drawingItems, obsC
         status: idx === 0 ? 'Auto-numbered' : 'Grouped'
       });
     });
+    nextBal++;
   }
+
+  // Append standard final Visual check row if not already present
+  const hasVisualRow = baseRows.some((e) => /free from burr|visual/i.test(String(e.row.parameter || '')));
+  if (!hasVisualRow) {
+    const visualExtra = {
+      srNo: 0,
+      balloonNo: String(nextBal),
+      parameter: 'FREE FROM BURR,DENT,DAMAGE,RUST,TOOL MARK ETC',
+      spec: 'FREE FROM BURR,DENT,DAMAGE,RUST,TOOL MARK ETC',
+      tolDisplay: 'NA',
+      tolParsed: parseTolerance('NA'),
+      isDeviationRow: false,
+      isAttributeRow: true,
+      specialChar: 'NA',
+      instrument: 'Visual',
+      values: Array.from({ length: obsColCount }, () => 'OK')
+    };
+    const origIdx = baseCount + nextExtraRows.length;
+    nextExtraRows.push(visualExtra);
+    orderedEntries.push({
+      origIdx,
+      oldPos: 'New',
+      balloon: String(nextBal),
+      parameter: visualExtra.parameter,
+      nominal: visualExtra.spec,
+      status: 'Added (Visual)'
+    });
+  }
+
+  // Note: Unballooned extra CMM circle triplets (e.g. datum circle B, circle 4, circle 5)
+  // are intentionally excluded from rowOrder when AI drawing sorting is active so they don't distort PIST %.
 
   bundle.aiExtraRows = nextExtraRows;
   bundle.rowEdits = { ...(bundle.rowEdits || {}), ...nextRowEdits };

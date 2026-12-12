@@ -757,11 +757,23 @@ function triggerBrowserDownload(bytes, fileName, mimeType) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+async function attachDiagramToBundle(bundle) {
+  if (!state.diagramImage?.blob) return;
+  try {
+    bundle.diagramImageBytes = new Uint8Array(await state.diagramImage.blob.arrayBuffer());
+    const mime = state.diagramImage.blob.type || '';
+    bundle.diagramImageExt = /jpe?g/i.test(mime) ? 'jpeg' : 'png';
+  } catch {
+    // Non-fatal
+  }
+}
+
 async function downloadSingleBundle(bundle, btnEl) {
   const orig = btnEl.textContent;
   try {
     btnEl.disabled = true;
     btnEl.textContent = 'Building .xlsx...';
+    await attachDiagramToBundle(bundle);
     const bytes = await generateSingleBundleExcel(bundle);
     const outName = `U171- Layout Report - ${ bundle.partNumber }.xlsx`;
     triggerBrowserDownload(
@@ -1069,7 +1081,10 @@ analyzeDrawingBtn.addEventListener('click', async () => {
   showError('');
 
   try {
-    const items = await analyzeDrawingImage(state.diagramImage.blob);
+    const { header, items } = await analyzeDrawingImage(state.diagramImage.blob);
+    if (header && Object.keys(header).length > 0) {
+      current.aiHeader = header;
+    }
     const report = buildReportRowsForBundle(current);
     const { matchedCount, addedCount, totalItems, extractedItems, changes } = matchAndSortRowsByDrawing(
       current,
@@ -1419,11 +1434,12 @@ function renderPdfViewer() {
 function persistWorkspace() {
   const bundleCustomizations = {};
   for (const b of state.bundles) {
-    if (b.rowOrder || b.rowEdits || b.aiExtraRows) {
+    if (b.rowOrder || b.rowEdits || b.aiExtraRows || b.aiHeader) {
       bundleCustomizations[b.partKey] = {
         rowOrder: b.rowOrder || null,
         rowEdits: b.rowEdits || null,
         aiExtraRows: b.aiExtraRows || null,
+        aiHeader: b.aiHeader || null,
         lastAiSort: b.lastAiSort || null
       };
     }
@@ -1463,11 +1479,12 @@ function persistWorkspace() {
 async function recordHistoryBatch(label) {
   const bundleCustomizations = {};
   for (const b of state.bundles) {
-    if (b.rowOrder || b.rowEdits || b.aiExtraRows) {
+    if (b.rowOrder || b.rowEdits || b.aiExtraRows || b.aiHeader) {
       bundleCustomizations[b.partKey] = {
         rowOrder: b.rowOrder || null,
         rowEdits: b.rowEdits || null,
         aiExtraRows: b.aiExtraRows || null,
+        aiHeader: b.aiHeader || null,
         lastAiSort: b.lastAiSort || null
       };
     }
@@ -1628,6 +1645,7 @@ function applySnapshotToState(saved) {
         if (cust.rowOrder) b.rowOrder = cust.rowOrder;
         if (cust.rowEdits) b.rowEdits = cust.rowEdits;
         if (cust.aiExtraRows) b.aiExtraRows = cust.aiExtraRows;
+        if (cust.aiHeader) b.aiHeader = cust.aiHeader;
         if (cust.lastAiSort) b.lastAiSort = cust.lastAiSort;
       }
     }

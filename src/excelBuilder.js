@@ -192,25 +192,26 @@ export function buildReportRowsForBundle(bundle) {
       idx++;
     }
 
-    return {
-      obsColCount,
-      header: {
-        company: templateSheet.header.company || 'Mungi Engineers Pvt. Ltd.\nB-12, Chakan.',
-        title: templateSheet.header.title || 'Layout Inspection Report',
-        model: templateSheet.header.model || 'U171',
-        partNumber: bundle.partNumber || templateSheet.header.partNumber,
-        partName: templateSheet.header.partName || bundle.partName,
-        drawingNo: templateSheet.header.drawingNo || '',
-        inspDate: bundle.date || templateSheet.header.inspDate || '',
-        revLevel: templateSheet.header.revLevel || '',
-        supplier: templateSheet.header.supplier || 'Mungi Engineers Pvt. Ltd.',
-        revDate: templateSheet.header.revDate || '',
-        preparedBy: templateSheet.header.preparedBy || '',
-        verifiedBy: templateSheet.header.verifiedBy || ''
-      },
-      rows: applyRowCustomizations(unified, bundle),
-      mergeGroups
-    };
+      const finalRows = applyRowCustomizations(unified, bundle);
+      return {
+        obsColCount,
+        header: {
+          company: templateSheet.header.company || 'Mungi Engineers Pvt. Ltd.\nB-12, Chakan.',
+          title: templateSheet.header.title || 'Layout Inspection Report',
+          model: templateSheet.header.model || 'U171',
+          partNumber: bundle.partNumber || templateSheet.header.partNumber,
+          partName: bundle.aiHeader?.partName || templateSheet.header.partName || bundle.partName,
+          drawingNo: bundle.aiHeader?.drawingNo || templateSheet.header.drawingNo || '',
+          inspDate: bundle.date || templateSheet.header.inspDate || '',
+          revLevel: bundle.aiHeader?.changeLevel || templateSheet.header.revLevel || '',
+          supplier: templateSheet.header.supplier || 'Mungi Engineers Pvt. Ltd.',
+          revDate: bundle.aiHeader?.clDate || templateSheet.header.revDate || '',
+          preparedBy: templateSheet.header.preparedBy || '',
+          verifiedBy: templateSheet.header.verifiedBy || ''
+        },
+        rows: finalRows,
+        mergeGroups: computeMergeGroups(finalRows)
+      };
   }
 
   // Mode 1: From-Scratch generation directly from CMM PDFs
@@ -275,7 +276,7 @@ export function buildReportRowsForBundle(bundle) {
         unified.push({
           srNo: unified.length + 1,
           balloonNo: end === i ? bal : '',
-          parameter: `${ cat } (${ sub.featureName })`,
+          parameter: cat,
           spec: '',
           tolDisplay: sub.toleranceDisplay,
           tolParsed: sub.tolParsed,
@@ -321,6 +322,7 @@ export function buildReportRowsForBundle(bundle) {
     i++;
   }
 
+  const finalRows = applyRowCustomizations(unified, bundle);
   return {
     obsColCount,
     header: {
@@ -328,18 +330,42 @@ export function buildReportRowsForBundle(bundle) {
       title: 'Layout Inspection Report',
       model: 'U171',
       partNumber: bundle.partNumber,
-      partName: bundle.partName,
-      drawingNo: '',
+      partName: bundle.aiHeader?.partName || bundle.partName,
+      drawingNo: bundle.aiHeader?.drawingNo || '',
       inspDate: bundle.date,
-      revLevel: '',
+      revLevel: bundle.aiHeader?.changeLevel || '',
       supplier: 'Mungi Engineers Pvt. Ltd.',
-      revDate: '',
+      revDate: bundle.aiHeader?.clDate || '',
       preparedBy: bundle.inspector || '',
       verifiedBy: ''
     },
-    rows: applyRowCustomizations(unified, bundle),
-    mergeGroups
+    rows: finalRows,
+    mergeGroups: computeMergeGroups(finalRows)
   };
+}
+
+function computeMergeGroups(rows) {
+  const groups = [];
+  let i = 0;
+  while (i < rows.length) {
+    const hasBal = rows[i].balloonNo !== '' && rows[i].balloonNo !== null && rows[i].balloonNo !== undefined;
+    if (hasBal) {
+      let end = i;
+      while (
+        end + 1 < rows.length &&
+        (rows[end + 1].balloonNo === '' || rows[end + 1].balloonNo === null || rows[end + 1].balloonNo === undefined)
+      ) {
+        end++;
+      }
+      if (end > i) {
+        groups.push({ startOffset: i, endOffset: end });
+      }
+      i = end + 1;
+    } else {
+      i++;
+    }
+  }
+  return groups;
 }
 
 function applyRowCustomizations(rows, bundle) {
@@ -358,6 +384,7 @@ function applyRowCustomizations(rows, bundle) {
       next.tolDisplay = edit.tolerance;
       next.tolParsed = parseTolerance(edit.tolerance);
     }
+    if (edit.specialChar !== undefined) next.specialChar = edit.specialChar;
     if (edit.instrument !== undefined) next.instrument = edit.instrument;
     if (Array.isArray(edit.values)) {
       next.values = edit.values;
@@ -366,13 +393,15 @@ function applyRowCustomizations(rows, bundle) {
   });
 
   const rowOrder = bundle?.rowOrder;
-  if (!Array.isArray(rowOrder) || rowOrder.length !== editedRows.length) {
+  if (!Array.isArray(rowOrder) || rowOrder.length === 0) {
     return editedRows;
   }
-  return rowOrder.map((origIdx, newIdx) => ({
-    ...editedRows[origIdx],
-    srNo: newIdx + 1
-  }));
+  return rowOrder
+    .filter((origIdx) => origIdx >= 0 && origIdx < editedRows.length)
+    .map((origIdx, newIdx) => ({
+      ...editedRows[origIdx],
+      srNo: newIdx + 1
+    }));
 }
 
 /**
@@ -491,6 +520,22 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
     ws.getCell(1, c).border = BORDER_THIN;
   }
 
+  // Embed uploaded diagram image into the top-right Drawing box (maxColIdx..minColIdx, rows 3..5)
+  if (bundle?.diagramImageBytes && ws.workbook) {
+    try {
+      const imgId = ws.workbook.addImage({
+        buffer: bundle.diagramImageBytes,
+        extension: bundle.diagramImageExt || 'png'
+      });
+      ws.addImage(imgId, {
+        tl: { col: maxColIdx - 1 + 0.08, row: 2.08 },
+        br: { col: minColIdx - 0.08, row: 4.92 }
+      });
+    } catch {
+      // Non-fatal if image buffer cannot be embedded
+    }
+  }
+
   // --- ROWS 6..7: Table Column Headers ---
   const fixedHeaders = [
     [1, 'Sr. No.'],
@@ -538,6 +583,7 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
   const piecePassCounts = new Array(obsColCount).fill(0);
   const pieceCtqTotals = new Array(obsColCount).fill(0);
   const pieceCtqPasses = new Array(obsColCount).fill(0);
+  const rowFormulaMeta = [];
 
   for (let idx = 0; idx < rows.length; idx++) {
     const rData = rows[idx];
@@ -607,9 +653,9 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
           if (ok) pieceCtqPasses[k]++;
         }
 
-        if (!ok) {
-          cell.fill = FILL_FAIL;
-          cell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF9C0006' } };
+        if (hasNumericLimits && ok) {
+          cell.fill = FILL_PASS;
+          cell.font = { name: FONT_NAME, size: 10, color: { argb: 'FF000000' } };
         }
       }
 
@@ -619,6 +665,8 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
         );
       }
     }
+
+    rowFormulaMeta.push({ rNum, hasNumericLimits, isCtq });
 
     // Remark Formula (Col M): 100% standard Excel IF/AND/OR/COUNTIF (zero CSE required!)
     const remarkResult = !anyPopulated ? '' : allRowPass ? 'OK' : 'NOT OK';
@@ -646,14 +694,6 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
         }
       }
     }
-
-    if (remarkResult === 'NOT OK') {
-      remarkCell.fill = FILL_FAIL;
-      remarkCell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF9C0006' } };
-    } else if (remarkResult === 'OK') {
-      remarkCell.fill = FILL_PASS;
-      remarkCell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF006100' } };
-    }
   }
 
   const dataEndRow = Math.max(dataStartRow, dataStartRow + rows.length - 1);
@@ -666,33 +706,6 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
       ws.mergeCells(`B${ r1 }:B${ r2 }`);
       ws.getCell(`B${ r1 }`).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     }
-  }
-
-  // Live Conditional Formatting Rules (so editing cells later in Excel automatically flips colors!)
-  if (rows.length > 0) {
-    ws.addConditionalFormatting({
-      ref: `${ remarkL }${ dataStartRow }:${ remarkL }${ dataEndRow }`,
-      rules: [
-        {
-          type: 'cellIs',
-          operator: 'equal',
-          formulae: ['"NOT OK"'],
-          style: {
-            fill: FILL_FAIL,
-            font: { bold: true, color: { argb: 'FF9C0006' } }
-          }
-        },
-        {
-          type: 'cellIs',
-          operator: 'equal',
-          formulae: ['"OK"'],
-          style: {
-            fill: FILL_PASS,
-            font: { bold: true, color: { argb: 'FF006100' } }
-          }
-        }
-      ]
-    });
   }
 
   // --- SUMMARY BLOCK AT BOTTOM: CTQ PIST %, Average CTQ PIST %, PIST %, Average PIST % ---
@@ -715,20 +728,30 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
   ws.mergeCells(`F${ avgPistRow }:G${ avgPistRow }`);
   ws.getCell(`F${ avgPistRow }`).value = 'Average PIST %';
 
-  const maxRange = `$${ maxL }$${ dataStartRow }:$${ maxL }$${ dataEndRow }`;
-  const minRange = `$${ minL }$${ dataStartRow }:$${ minL }$${ dataEndRow }`;
-  const ctqFlagExpr = `($F$${ dataStartRow }:$F$${ dataEndRow }<>"NA")*($F$${ dataStartRow }:$F$${ dataEndRow }<>"")`;
-
   const ctqResults = [];
   const pistResults = [];
 
   for (let k = 0; k < obsColCount; k++) {
     const colIdx = firstObsColIdx + k;
     const colL = colIndexToLetter(colIdx);
-    const obsRange = `${ colL }$${ dataStartRow }:${ colL }$${ dataEndRow }`;
+    const obsRange = `${ colL }${ dataStartRow }:${ colL }${ dataEndRow }`;
 
-    const passExpr = `((ISNUMBER(${ maxRange }))*(${ obsRange }<>"")*(${ obsRange }>=${ minRange })*(${ obsRange }<=${ maxRange })+(1-ISNUMBER(${ maxRange }))*(${ obsRange }="OK"))`;
-    const validExpr = `(${ obsRange }<>"")`;
+    // Build 100% universal scalar IF terms (works in Excel, Apple Numbers, Google Sheets, LibreOffice with zero array errors!)
+    const allPassTerms = [];
+    const ctqPassTerms = [];
+    const ctqValidTerms = [];
+
+    for (const m of rowFormulaMeta) {
+      const ref = `${ colL }${ m.rNum }`;
+      const passTerm = m.hasNumericLimits
+        ? `IF(AND(ISNUMBER(${ ref }),${ ref }>=${ minL }${ m.rNum },${ ref }<=${ maxL }${ m.rNum }),1,0)`
+        : `IF(AND(${ ref }<>"",UPPER(${ ref })<>"NOT OK"),1,0)`;
+      allPassTerms.push(passTerm);
+      if (m.isCtq) {
+        ctqPassTerms.push(passTerm);
+        ctqValidTerms.push(`IF(${ ref }<>"",1,0)`);
+      }
+    }
 
     const pistPctVal =
       pieceTotalCounts[k] > 0
@@ -736,7 +759,10 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
         : 100;
     pistResults.push(pistPctVal);
 
-    const pistFormula = `IFERROR(SUMPRODUCT(${ passExpr }*${ validExpr })/SUMPRODUCT(${ validExpr })*100,100)`;
+    const pistFormula =
+      allPassTerms.length > 0
+        ? `IF(COUNTA(${ obsRange })=0,0,(${ allPassTerms.join('+') })/COUNTA(${ obsRange })*100)`
+        : '100';
     const pistCell = ws.getCell(pistRow, colIdx);
     pistCell.value = { formula: pistFormula, result: pistPctVal };
     pistCell.numFmt = '0.00';
@@ -747,7 +773,10 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
       : 100;
     if (hasAnyCtq) ctqResults.push(ctqPctVal);
 
-    const ctqFormula = `IFERROR(SUMPRODUCT(${ passExpr }*${ validExpr }*${ ctqFlagExpr })/SUMPRODUCT(${ validExpr }*${ ctqFlagExpr })*100,100)`;
+    const ctqFormula =
+      ctqPassTerms.length > 0
+        ? `IF((${ ctqValidTerms.join('+') })=0,100,(${ ctqPassTerms.join('+') })/(${ ctqValidTerms.join('+') })*100)`
+        : '100';
     const ctqCell = ws.getCell(ctqRow, colIdx);
     ctqCell.value = { formula: ctqFormula, result: ctqPctVal };
     ctqCell.numFmt = '0.00';
@@ -781,7 +810,9 @@ export function writeBundleWorksheet(workbook, sheetName, bundle) {
     ws.getRow(r).height = 21;
     for (let c = 6; c <= lastObsColIdx; c++) {
       const cell = ws.getCell(r, c);
-      cell.fill = FILL_SUMMARY;
+      if ((r === avgCtqRow || r === avgPistRow) && c >= firstObsColIdx) {
+        cell.fill = FILL_PASS;
+      }
       cell.border = BORDER_THIN;
       cell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF111111' } };
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
